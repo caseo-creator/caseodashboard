@@ -1,4 +1,4 @@
-// Ray_N2K: NMEA2000 data for the CaseoDashboard (MIT licence).
+// n2k_data: NMEA2000 data for the CaseoDashboard (MIT licence).
 // Decodes a fixed set of PGNs (heading, speeds, wind, depth, position, route, rudder) into
 // smoothed values that become NAN when stale, and computes the true wind when needed. Uses Timo Lappalainen's
 // NMEA2000 library.
@@ -42,7 +42,7 @@ void printEMA();
 
 // Attach only message handler & internal bus pointer without configuring/opening the bus.
 // Useful when you want to configure tNMEA2000 yourself (e.g. talker / node mode) but still
-// use the Ray_N2K smoothing.
+// use the smoothing of this module.
 void attach(tNMEA2000 &bus);
 
 // ---------------- Runtime timeout control -------------------------------------

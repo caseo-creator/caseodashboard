@@ -8,7 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include "src/Ray_N2K/Ray_N2K.h"
+#include "n2k_data.h"
 #include "lcd7b_board.h"
 #include "lvgl_arduino_lcd7b.h"
 #include "n2k_time.h"

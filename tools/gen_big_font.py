@@ -2,7 +2,7 @@
 """Generates ui_font_big90.c: Montserrat ExtraBold 90 px (SIL Open Font License), printable ASCII + degree sign, 4 bpp,
 for the big values (apparent wind speed, autopilot target).
 
-  python3 tools/gen_big_font.py ~/Arduino/libraries/lvgl/tests/src/test_files/fonts/Montserrat-VariableFont.ttf ui_font_big90.c
+  python3 tools/gen_big_font.py ~/Arduino/libraries/lvgl/tests/src/test_files/fonts/Montserrat-VariableFont.ttf src/ui_font_big90.c
 """
 import sys
 from pathlib import Path

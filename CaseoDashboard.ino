@@ -1,8 +1,8 @@
 // ====================================================================================================================
 // CaseoDashboard - sailing dashboard for the boat Caséo
 //
-// Waveshare ESP32-S3-Touch-LCD-7B (1024 x 600), NMEA2000 node (Ray_N2K library), B&G Network on the RS485 port.
-// UI built from native LVGL 9 widgets (ui_widgets.cpp, ui_page_*.cpp): wind dial, tides, trip statistics, settings; three themes (dark, sun, red night). Nothing to upload to FFat.
+// Waveshare ESP32-S3-Touch-LCD-7B (1024 x 600), NMEA2000 node, B&G Network on the RS485 port.
+// UI built from native LVGL 9 widgets (src/ui_widgets.cpp, src/ui_page_*.cpp): wind dial, tides, trip statistics, settings; three themes (dark, sun, red night). Nothing to upload to FFat.
 //
 // Arduino IDE: board "ESP32S3 Dev Module", PSRAM "OPI PSRAM", Flash 16MB, USB CDC On Boot "Disabled"
 // (Serial goes out on the UART USB-C port, the native USB pins are used by the CAN bus).
@@ -11,9 +11,9 @@
 
 #include <Arduino.h>
 #include <lvgl.h>
-#include "lvgl_arduino_lcd7b.h"
-#include "lcd7b_board.h"
-#include "ui_widgets.h"
+#include "src/lvgl_arduino_lcd7b.h"
+#include "src/lcd7b_board.h"
+#include "src/ui_widgets.h"
 
 // Waveshare ESP32-S3-Touch-LCD-7B: CAN transceiver on GPIO19 (RX) / GPIO20 (TX), shared with the native USB port.
 #define ESP32_CAN_RX_PIN GPIO_NUM_19  // keep in sync with Lcd7bBoard::kCanRx/kCanTx
@@ -22,18 +22,18 @@
 #include <NMEA2000.h>
 NMEA2000_esp32_twai &NMEA2000Twai = *(new NMEA2000_esp32_twai());
 tNMEA2000 &NMEA2000 = NMEA2000Twai;
-#include "src/Ray_N2K/Ray_N2K.h"
-#include "n2k_time.h"
+#include "src/n2k_data.h"
+#include "src/n2k_time.h"
 
 // Serial debug traces for the CAN bus: 1 = on, 0 = off.
 #define N2K_DEBUG_TRACES 0
-#include "n2k_debug.h"
+#include "src/n2k_debug.h"
 
 // B&G Network on the RS485 port: always listened to (top-bar LED); frames printed on Serial with ms timestamps when
 // BGNET_DEBUG_TRACES is 1.
 #define BGNET_DEBUG_TRACES 1
-#include "bgnet.h"
-#include "n2k_extra.h"
+#include "src/bgnet.h"
+#include "src/n2k_extra.h"
 
 void setup() {
   BgNet_KeepTransceiverReceiving();  // first: GPIO16 high, the RS485 transceiver must never drive the bus
@@ -62,7 +62,7 @@ void setup() {
   // NMEA2000 node (talker + listener).
   NMEA2000.SetN2kCANReceiveFrameBufSize(200);
   NMEA2000.SetN2kCANMsgBufSize(32);
-  NMEA2000.SetProductInformation("00000001", 100, "Ray_N2K Node", "0.4.0", "0.4.0");
+  NMEA2000.SetProductInformation("00000001", 100, "CaseoDashboard", "0.4.0", "0.4.0");
   NMEA2000.SetDeviceInformation(1, 130, 120, 2046);
   NMEA2000.SetMode(tNMEA2000::N2km_ListenAndNode, 51);
   N2K::attach(NMEA2000);

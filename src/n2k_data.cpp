@@ -1,6 +1,6 @@
-// Ray_N2K implementation (MIT licence, CaseoDashboard). See Ray_N2K.h.
+// NMEA2000 data decoding (MIT licence, CaseoDashboard). See n2k_data.h.
 
-#include "Ray_N2K.h"
+#include "n2k_data.h"
 #include <N2kTypes.h>
 #include <N2kMessages.h>
 #include <math.h>

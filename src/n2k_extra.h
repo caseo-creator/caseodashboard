@@ -1,4 +1,4 @@
-// NMEA2000 data not handled by Ray_N2K: bus link state (for the top-bar LED) and sea water temperature.
+// NMEA2000 data not handled by n2k_data: bus link state (for the top-bar LED) and sea water temperature.
 #pragma once
 
 #include <stdbool.h>

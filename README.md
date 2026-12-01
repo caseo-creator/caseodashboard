@@ -39,8 +39,8 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
   pin 4 NET-H, pin 5 NET-L, pin 1 shield). The CAN lines share GPIO19/20 with the native USB port: the firmware routes
   them to CAN with the USB/CAN switch (IO expander EXIO5).
 - **B&G Network** (optional, listen only): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
-  set `BGNET_BAUD` to 28800 for H2000 / H3000 in `bgnet.h`).
-- Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `lcd7b_board.h`.
+  set `BGNET_BAUD` to 28800 for H2000 / H3000 in `src/bgnet.h`).
+- Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `src/lcd7b_board.h`.
 
 ## Building
 
@@ -55,8 +55,16 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
    Partition Scheme **16M Flash (3MB APP/9.9MB FATFS)**, USB CDC On Boot **Disabled** (the console goes out on the
    UART USB-C port; the native USB pins are used by the CAN bus).
 
-`src/Ray_N2K` is the NMEA2000 helper library used by the dashboard: standard PGNs decoded into smoothed values
-with timeouts, and the true wind computed from the apparent wind and the boat speed.
+### Layout
+
+- `CaseoDashboard.ino`: setup and main loop (the Arduino IDE needs the sketch at the top level).
+- `src/`: all the sources, compiled by the Arduino IDE with the sketch.
+  - `ui_widgets.cpp`, `ui_page_*.cpp`: LVGL interface (top bar, pages, themes, demo data);
+  - `n2k_data.*`: standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from the
+    apparent wind and the boat speed; `n2k_extra.*`, `n2k_time.*`: link state, sea temperature, clock;
+  - `bgnet.*`: B&G Network listener; `tides*`: tide predictions; `trip.*`: trip statistics;
+  - `lcd7b_board.*`, `lvgl_arduino_lcd7b.*`, `gt911_touch.*`: board, display and touch drivers.
+- `tools/`: font and tide data generators, PC preview; `extras/lv_conf.h`; `docs/screenshots/`.
 
 ### PC preview
 
@@ -73,7 +81,7 @@ Builds the interface with LVGL on Linux (gcc, g++, python3-pil) and writes one P
 - Carteret, St Peter Port and Alderney: secondary-port time and height differences on Saint-Malo, as published in
   the SHOM tide tables.
 - Heights above chart datum, times in French local time (one hour ahead of the islands' local time).
-- `tools/gen_c.py` regenerates `tides_data.h` from `TICON_3.txt`; `tools/tide.py` is the Python reference used to
+- `tools/gen_c.py` regenerates `src/tides_data.h` from `TICON_3.txt`; `tools/tide.py` is the Python reference used to
   check the firmware predictions.
 
 **These predictions are indicative and do not replace the official tide tables.**

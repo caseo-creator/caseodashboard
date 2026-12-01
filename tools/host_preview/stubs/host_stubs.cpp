@@ -1,5 +1,5 @@
 #include <Arduino.h>
-#include "src/Ray_N2K/Ray_N2K.h"
+#include "n2k_data.h"
 #include <time.h>
 #include "n2k_time.h"
 #include "n2k_extra.h"

@@ -3,7 +3,7 @@
 Montserrat Medium in 26, 36 and 48 px, as LVGL fonts used as fallbacks of the built-in Montserrat fonts (which only
 cover ASCII). Same font file and rendering size as LVGL's built-in fonts, 4 bpp, no kerning.
 
-  python3 tools/gen_fonts.py ~/Arduino/libraries/lvgl/scripts/generators/built_in_font/Montserrat-Medium.ttf ui_font_fr.c
+  python3 tools/gen_fonts.py ~/Arduino/libraries/lvgl/scripts/generators/built_in_font/Montserrat-Medium.ttf src/ui_font_fr.c
 """
 import re, sys
 from pathlib import Path
