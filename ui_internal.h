@@ -1,0 +1,157 @@
+#pragma once
+
+// Internal interface shared by the widget UI files (ui_widgets.cpp = core, ui_page_*.cpp = pages).
+
+#include <Arduino.h>
+#include <lvgl.h>
+#include <time.h>
+
+namespace ui {
+
+// ---------------------------------------------------------------------------------------------------------------
+// Palettes
+// ---------------------------------------------------------------------------------------------------------------
+struct Palette {
+  const char *name;
+  uint32_t bg;       // screen background
+  uint32_t card;     // card / panel background
+  uint32_t border;   // card outline, scale arc
+  uint32_t text;     // values
+  uint32_t muted;    // titles, units, minor ticks
+  uint32_t awa;      // apparent wind / accent
+  uint32_t twa;      // true wind / secondary accent
+  uint32_t port;     // port side (red)
+  uint32_t stbd;     // starboard side (green)
+  uint32_t led;      // data OK indicator
+};
+constexpr int kPaletteCount = 3;
+extern const Palette kPalettes[kPaletteCount];
+extern int g_palette;
+inline const Palette &palette() { return kPalettes[g_palette]; }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Instrument data, refreshed at 10 Hz from the N2K library or from the demo simulation
+// ---------------------------------------------------------------------------------------------------------------
+struct Data {
+  bool awa_ok, aws_ok, twa_ok, tws_ok, stw_ok, sog_ok, cog_ok, depth_ok, hdg_ok, rudder_ok;
+  float awa, aws, twa, tws, stw, sog, cog, depth, hdg, rudder;  // deg 0..360 from the bow / north, kn, m
+  bool sea_temp_ok;
+  float sea_temp;  // deg C
+  bool lat_ok, lon_ok;
+  double lat, lon;
+  bool btw_ok, dtw_ok, xte_ok, etw_ok;
+  float btw, dtw, xte;  // deg, nm, nm (signed: - port, + stbd)
+  int etw_days, etw_hours, etw_minutes;
+};
+extern Data g_data;
+extern bool g_demo;  // true: simulated values
+
+void beep();  // short touch feedback (if a buzzer is fitted)
+
+// ---------------------------------------------------------------------------------------------------------------
+// Settings ("Units_Space" flash namespace)
+// ---------------------------------------------------------------------------------------------------------------
+struct Settings {
+  int speed;          // 0 kn, 1 m/s, 2 km/h
+  int position;       // 0 DDM, 1 DD, 2 DMS
+  int distance;       // 0 nm, 1 km, 2 mi
+  int wind;           // 0 kn, 1 m/s, 2 km/h, 3 Bft
+  int depth;          // 0 m, 1 ft
+  int wind_damping;   // 0..100
+  int heading_damping;// 0..100
+  int backlight;      // 50..255 (slider value, 255 = brightest)
+  int palette;        // index in kPalettes
+};
+extern Settings g_settings;
+void settingsLoad();
+void settingsSave();
+void settingsApply();  // damping factors + backlight
+
+const char *speedUnit(int unit);
+const char *distanceUnit(int unit);
+const char *depthUnit(int unit);
+void formatSpeed(char *out, size_t cap, float kn, int unit);
+void formatDepth(char *out, size_t cap, float m, int unit);
+void formatDistance(char *out, size_t cap, float nm, int unit);
+void formatPosition(char *out, size_t cap, double deg, bool latitude, int unit);
+// "35°" in val and "Stbd"/"Port" in *side, for an angle 0..360 clockwise from the bow.
+void formatSide(char *val, size_t cap, const char **side, float angle);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Styles and widget helpers
+// ---------------------------------------------------------------------------------------------------------------
+extern lv_font_t ui_f26, ui_f36, ui_f48;  // Montserrat 26 / 36 / 48 with French accents
+void initFonts();
+extern lv_style_t st_screen, st_card, st_title, st_value, st_unit, st_big, st_mid;
+extern lv_style_t st_scale_main, st_scale_ticks, st_scale_major, st_sec_port, st_sec_stbd;
+extern lv_style_t st_bar_bg, st_bar_ind_port, st_bar_ind_stbd;
+extern lv_style_t st_btn, st_btn_checked, st_btn_disabled, st_btn_port, st_btn_stbd;
+
+struct ValueCard {
+  lv_obj_t *card;
+  lv_obj_t *value;
+  lv_obj_t *unit;
+};
+
+// Only touches the label (and so only invalidates it) when the text really changes.
+void setText(lv_obj_t *label, const char *txt);
+ValueCard makeCard(lv_obj_t *parent, const char *title, const char *unit);
+lv_obj_t *makePanel(lv_obj_t *parent);
+lv_obj_t *makeButton(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user_data);
+// Symmetrical bar (port red to the left, starboard green to the right).
+lv_obj_t *makeSideBar(lv_obj_t *parent, int32_t range);
+void setSideBar(lv_obj_t *bar, int32_t value);
+
+// The 7" panel has non-square pixels: 1024 x 600 on a 154.2 x 85.9 mm active area, i.e. 0.1506 mm wide for
+// 0.1432 mm high. Round shapes are drawn this much narrower in pixels so that they look round on the glass.
+constexpr float kPixelAspectX = 0.951f;
+inline int32_t aspectW(int32_t h) { return (int32_t)(h * kPixelAspectX + 0.5f); }
+
+// Round scale rendered once per palette into an RGB565 image (static part of a dial).
+struct DialSpec {
+  int32_t size;
+  int32_t min, max;
+  uint32_t angle_range;
+  int32_t rotation;
+  uint32_t ticks, major_every;
+  const char **labels;
+  int32_t stbd_min, stbd_max;  // coloured sectors (min == max: none)
+  int32_t port_min, port_max;
+};
+// The image is aspectW(size) x size pixels (circle corrected for the pixel aspect).
+lv_draw_buf_t *renderDial(lv_obj_t *parent, const DialSpec &spec, const Palette &pal);
+
+// Triangle marker with a letter, pointing outwards on a dial ring; only its small box is redrawn when it moves.
+struct Marker {
+  lv_obj_t *obj;
+  lv_obj_t *label;
+  int32_t cx, cy;    // dial centre (dial coordinates)
+  int32_t radius;    // ring radius of the marker centre (vertical pixels; horizontal ones scaled by kPixelAspectX)
+  bool apparent;     // colour: palette awa (true) or twa (false)
+  int32_t shown;     // displayed screen angle (deg, 0 = up, clockwise), INT32_MIN = hidden
+};
+void createMarker(lv_obj_t *dial, Marker &m, const char *letter);
+void setMarker(Marker &m, bool visible, float screen_angle);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------------------------
+// Current UTC: the bus GNSS time, or a simulated date in demo mode. False while the clock was never set.
+bool nowUtc(time_t *utc);
+
+// Demo mode (simulated data) on / off.
+void setDemo(bool on);
+
+void tidesBuild(lv_obj_t *tile);
+void tidesRefresh();
+void windBuild(lv_obj_t *tile);
+void windRefresh();
+void tripBuild(lv_obj_t *tile);
+void tripRefresh();
+void settingsBuild(lv_obj_t *tile);
+void settingsShow();       // called when the settings page becomes visible
+// Dial images: rendered once per palette at start-up (styles already set to palette `pal`), then swapped.
+void windRenderDial(int pal);
+void windShowPalette();
+
+}  // namespace ui

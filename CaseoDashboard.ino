@@ -1,0 +1,97 @@
+// ====================================================================================================================
+// CaseoDashboard - sailing dashboard for the boat Caséo
+//
+// Waveshare ESP32-S3-Touch-LCD-7B (1024 x 600), NMEA2000 node (Ray_N2K library), B&G Network on the RS485 port.
+// UI built from native LVGL 9 widgets (ui_widgets.cpp, ui_page_*.cpp): wind dial, tides, trip statistics, settings; three themes (dark, sun, red night). Nothing to upload to FFat.
+//
+// Arduino IDE: board "ESP32S3 Dev Module", PSRAM "OPI PSRAM", Flash 16MB, USB CDC On Boot "Disabled"
+// (Serial goes out on the UART USB-C port, the native USB pins are used by the CAN bus).
+// Settings are kept in the "Units_Space" flash namespace, the last trip in "Trip".
+// ====================================================================================================================
+
+#include <Arduino.h>
+#include <lvgl.h>
+#include "lvgl_arduino_lcd7b.h"
+#include "lcd7b_board.h"
+#include "ui_widgets.h"
+
+// Waveshare ESP32-S3-Touch-LCD-7B: CAN transceiver on GPIO19 (RX) / GPIO20 (TX), shared with the native USB port.
+#define ESP32_CAN_RX_PIN GPIO_NUM_19  // keep in sync with Lcd7bBoard::kCanRx/kCanTx
+#define ESP32_CAN_TX_PIN GPIO_NUM_20
+#include <NMEA2000_esp32_twai.h>
+#include <NMEA2000.h>
+NMEA2000_esp32_twai &NMEA2000Twai = *(new NMEA2000_esp32_twai());
+tNMEA2000 &NMEA2000 = NMEA2000Twai;
+#include "src/Ray_N2K/Ray_N2K.h"
+#include "n2k_time.h"
+
+// Serial debug traces for the CAN bus: 1 = on, 0 = off.
+#define N2K_DEBUG_TRACES 0
+#include "n2k_debug.h"
+
+// B&G Network on the RS485 port: always listened to (top-bar LED); frames printed on Serial with ms timestamps when
+// BGNET_DEBUG_TRACES is 1.
+#define BGNET_DEBUG_TRACES 1
+#include "bgnet.h"
+#include "n2k_extra.h"
+
+void setup() {
+  BgNet_KeepTransceiverReceiving();  // first: GPIO16 high, the RS485 transceiver must never drive the bus
+  const bool board_prepared = Lcd7bBoard::StartupPrepare();  // IO expander, LCD reset, EXIO5 -> CAN
+  Serial.begin(115200);
+  vTaskDelay(pdMS_TO_TICKS(100));
+  if (!board_prepared) {
+    Serial.println("[BOOT] IO expander init FAILED");
+  }
+  if (!Lcd7bBoard::Begin()) {
+    Serial.println("[BOOT] LCD-7B board init failed");
+  }
+  if (!lvgl_port_init()) {
+    Serial.println("[BOOT] LVGL/display/touch init failed");
+    while (true) delay(1000);
+  }
+
+  if (!Lcd7bBoard::StartBeeperTask(1, 1, 2048)) {  // alarm beeps (needs LCD7B_BUZZER_GPIO, see lcd7b_board.h)
+    Serial.println("[BOOT] beeper task creation failed");
+  }
+
+  lvgl_port_lock(-1);
+  UiWidgets_Init();
+  lvgl_port_unlock();
+
+  // NMEA2000 node (talker + listener).
+  NMEA2000.SetN2kCANReceiveFrameBufSize(200);
+  NMEA2000.SetN2kCANMsgBufSize(32);
+  NMEA2000.SetProductInformation("00000001", 100, "Ray_N2K Node", "0.4.0", "0.4.0");
+  NMEA2000.SetDeviceInformation(1, 130, 120, 2046);
+  NMEA2000.SetMode(tNMEA2000::N2km_ListenAndNode, 51);
+  N2K::attach(NMEA2000);
+  N2K::setTimeoutMs(2000);
+  N2K::setUseCalculatedTrueWind(true);
+  N2kTime_Attach(NMEA2000);
+  N2kExtra_Attach(NMEA2000);  // bus LED, sea temperature  // local clock (France) set from the GNSS time on the bus
+
+  Lcd7bBoard::ReleaseUsbPadsForCan();  // GPIO19/20 default to the internal USB PHY
+  if (Lcd7bBoard::EnsureCanRouting() < 0) {
+    Serial.println("[BOOT] CAN routing FAILED: USB/CAN switch (EXIO5) not on CAN");
+  }
+#if N2K_DEBUG_TRACES
+  N2kDebug_Attach(NMEA2000Twai);
+#endif
+  NMEA2000.Open();
+#if N2K_DEBUG_TRACES
+  N2kDebug_AfterOpen();
+#endif
+
+  BgNet_Begin(BGNET_DEBUG_TRACES);
+  Serial.println("CaseoDashboard ready");
+}
+
+void loop() {
+  N2K::process(NMEA2000);  // NMEA2000 decoding, on core 1 (LVGL runs on core 0)
+  BgNet_Loop();
+#if N2K_DEBUG_TRACES
+  N2kDebug_Loop(NMEA2000);
+#endif
+  delay(1);
+}

@@ -1,0 +1,10 @@
+# PC preview build output
+tools/host_preview/out/
+# Arduino / editor files
+build/
+*.bin
+*.elf
+.vscode/
+.DS_Store
+# Tide source data (download from PANGAEA, see README)
+TICON_3.txt
