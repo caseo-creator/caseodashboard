@@ -23,11 +23,22 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
   B&G Network (BG) link badges (green: receiving, grey: no traffic, blinking red: error), theme button.
 - **Themes**: dark, sun (light) and red night mode; backlight setting.
 - **Demo mode** (Settings): simulated data, to try the interface without a boat.
+- **Bus debug pages** (Settings → Diagnostic des bus):
+  - **NMEA2000**: CAN controller state, this node's address, TEC / REC, frame, message, bus error and lost frame
+    counters, the devices on the bus (address, model from the product information) and the PGNs received, with
+    their counters;
+  - **B&G Network**: baud rate, parity, stop bits and RX / TX polarity changed live (saved in flash), frame, byte
+    and error counters, and the lists of the source addresses, message types and data channels seen on the bus with
+    their counters.
 - B&G Network frames can be printed on the serial console with millisecond timestamps (`BGNET_DEBUG_TRACES`).
 
 | Tides | Trip | Settings |
 |---|---|---|
 | ![](docs/screenshots/tides.png) | ![](docs/screenshots/trip.png) | ![](docs/screenshots/settings.png) |
+
+| NMEA2000 debug | B&G Network debug |
+|---|---|
+| ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
 
 The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, demo mode).
 
@@ -39,7 +50,7 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
   pin 4 NET-H, pin 5 NET-L, pin 1 shield). The CAN lines share GPIO19/20 with the native USB port: the firmware routes
   them to CAN with the USB/CAN switch (IO expander EXIO5).
 - **B&G Network** (optional, listen only): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
-  set `BGNET_BAUD` to 28800 for H2000 / H3000 in `src/bgnet.h`).
+  28800 for H2000 / H3000: set it on the debug page, or change `BGNET_BAUD` in `src/bgnet.h`).
 - Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `src/lcd7b_board.h`.
 
 ## Building
@@ -60,9 +71,11 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
 - `CaseoDashboard.ino`: setup and main loop (the Arduino IDE needs the sketch at the top level).
 - `src/`: all the sources, compiled by the Arduino IDE with the sketch.
   - `ui_widgets.cpp`, `ui_page_*.cpp`: LVGL interface (top bar, pages, themes, demo data);
+  - `n2k_stats.*`, `n2k_pgn_names.cpp`, `ui_page_n2k.cpp`: NMEA2000 debug page; `ui_debug_widgets.cpp`: shared parts
+    of the debug pages;
   - `n2k_data.*`: standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from the
     apparent wind and the boat speed; `n2k_extra.*`, `n2k_time.*`: link state, sea temperature, clock;
-  - `bgnet.*`: B&G Network listener; `tides*`: tide predictions; `trip.*`: trip statistics;
+  - `bgnet*`: B&G Network listener, line settings and statistics (`ui_page_bgnet.cpp`: debug page); `tides*`: tide predictions; `trip.*`: trip statistics;
   - `lcd7b_board.*`, `lvgl_arduino_lcd7b.*`, `gt911_touch.*`: board, display and touch drivers.
 - `tools/`: font and tide data generators, PC preview; `extras/lv_conf.h`; `docs/screenshots/`.
 

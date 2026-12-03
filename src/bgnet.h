@@ -16,6 +16,7 @@
 
 #include <Arduino.h>
 
+// Default line settings (the debug page can change them at run time, saved in the "BgNet" flash namespace).
 // H2000/H3000: 28800 baud. Network Quad / Network Wind: 11000 baud. 8 data bits, odd parity, 2 stop bits.
 #ifndef BGNET_BAUD
 #define BGNET_BAUD 11000
@@ -54,4 +55,54 @@ void BgNet_Begin(bool traces);
 int BgNet_Link();
 
 // Call from loop(): reads the UART, decodes frames and prints them, plus a status report every BGNET_REPORT_MS.
+// Also applies the configuration changes and counter resets requested by the UI.
 void BgNet_Loop();
+
+// ---------------------------------------------------------------------------------------------------------------
+// Line configuration (debug page)
+// ---------------------------------------------------------------------------------------------------------------
+enum BgNetParity : uint8_t { kBgNetParityNone = 0, kBgNetParityEven = 1, kBgNetParityOdd = 2 };
+struct BgNetConfig {
+  uint32_t baud;
+  uint8_t parity;     // BgNetParity
+  uint8_t stop_bits;  // 1 or 2
+  bool rx_inverted;   // RX line inverted (as if A / B were swapped)
+  bool tx_inverted;   // true for the open-collector stage (idle UART = transistor off)
+};
+constexpr BgNetConfig kBgNetDefaultConfig = {BGNET_BAUD, kBgNetParityOdd, 2, false, true};
+
+BgNetConfig BgNet_GetConfig();
+// Applied and saved by BgNet_Loop() (UART reprogrammed, counters cleared). Safe to call from the UI task.
+void BgNet_SetConfig(const BgNetConfig &config);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Statistics (debug page)
+// ---------------------------------------------------------------------------------------------------------------
+struct BgNetCounter {
+  uint8_t id;        // source address, command or channel
+  uint32_t count;    // frames (records for the channels)
+  uint32_t last_ms;  // millis() of the last one
+};
+constexpr int kBgNetMaxSources = 32;
+constexpr int kBgNetMaxCommands = 32;
+constexpr int kBgNetMaxChannels = 64;
+struct BgNetStats {
+  uint32_t bytes;
+  uint32_t frames_ok;
+  uint32_t frames_seeded;  // body checksum only valid with the 0x56 seed
+  uint32_t bad_checksum;   // header found but body checksum wrong
+  uint32_t resync_bytes;   // bytes skipped while looking for a header
+  uint32_t err_parity, err_frame, err_overflow, err_break;
+  int source_count, command_count, channel_count;
+  BgNetCounter sources[kBgNetMaxSources];    // FROM address of the valid frames
+  BgNetCounter commands[kBgNetMaxCommands];  // COMMAND byte of the valid frames
+  BgNetCounter channels[kBgNetMaxChannels];  // channel of the records in the data (0x01) frames
+};
+// Consistent copy of the statistics, safe from the UI task. Tables are sorted by id.
+void BgNet_GetStats(BgNetStats *out);
+// Clears every counter (applied by BgNet_Loop()).
+void BgNet_ResetStats();
+
+// Names of the known commands and data channels ("" / "?" when unknown).
+const char *BgNet_CommandName(uint8_t command);
+const char *BgNet_ChannelName(uint8_t channel);

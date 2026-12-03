@@ -34,6 +34,7 @@ tNMEA2000 &NMEA2000 = NMEA2000Twai;
 #define BGNET_DEBUG_TRACES 1
 #include "src/bgnet.h"
 #include "src/n2k_extra.h"
+#include "src/n2k_stats.h"
 
 void setup() {
   BgNet_KeepTransceiverReceiving();  // first: GPIO16 high, the RS485 transceiver must never drive the bus
@@ -69,7 +70,8 @@ void setup() {
   N2K::setTimeoutMs(2000);
   N2K::setUseCalculatedTrueWind(true);
   N2kTime_Attach(NMEA2000);
-  N2kExtra_Attach(NMEA2000);  // bus LED, sea temperature  // local clock (France) set from the GNSS time on the bus
+  N2kExtra_Attach(NMEA2000);  // bus LED, sea temperature
+  N2kStats_Attach(NMEA2000Twai);  // debug page: controller state, devices, PGN counters
 
   Lcd7bBoard::ReleaseUsbPadsForCan();  // GPIO19/20 default to the internal USB PHY
   if (Lcd7bBoard::EnsureCanRouting() < 0) {
@@ -89,6 +91,7 @@ void setup() {
 
 void loop() {
   N2K::process(NMEA2000);  // NMEA2000 decoding, on core 1 (LVGL runs on core 0)
+  N2kStats_Loop();
   BgNet_Loop();
 #if N2K_DEBUG_TRACES
   N2kDebug_Loop(NMEA2000);

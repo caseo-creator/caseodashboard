@@ -1,6 +1,8 @@
 #include "bgnet.h"
 
 #include <HardwareSerial.h>
+#include <Preferences.h>
+#include "freertos/FreeRTOS.h"
 #include "driver/uart.h"
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +31,19 @@ volatile uint32_t g_err_frame = 0;
 volatile uint32_t g_err_overflow = 0;
 volatile uint32_t g_err_break = 0;
 
+// Line configuration: g_cfg is the one in use; the UI posts a new one in g_pending_cfg (applied by BgNet_Loop).
+BgNetConfig g_cfg = kBgNetDefaultConfig;
+BgNetConfig g_pending_cfg = kBgNetDefaultConfig;
+volatile bool g_cfg_pending = false;
+volatile bool g_reset_pending = false;
+
+// Per source / command / channel counters, sorted by id; written by BgNet_Loop, copied by the UI (g_mux).
+portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
+BgNetCounter g_sources[kBgNetMaxSources];
+BgNetCounter g_commands[kBgNetMaxCommands];
+BgNetCounter g_channels[kBgNetMaxChannels];
+int g_source_count = 0, g_command_count = 0, g_channel_count = 0;
+
 bool g_traces = false;
 volatile uint32_t g_last_frame_ms = 0;
 volatile uint32_t g_last_error_ms = 0;
@@ -44,53 +59,6 @@ uint32_t g_last_frames = 0;
 uint8_t g_sample[24];
 size_t g_sample_len = 0;
 
-struct ChannelName {
-  uint8_t id;
-  const char *name;
-};
-// Names cross-checked between the Oppedijk and Yachtd write-ups; others vary between sources.
-const ChannelName kChannels[] = {
-    {0x01, "Rudder"},     {0x1C, "AirTemp F"},  {0x1D, "AirTemp C"},  {0x1E, "SeaTemp C"},
-    {0x1F, "SeaTemp C?"}, {0x27, "OffCourse"},  {0x33, "Heel"},       {0x41, "BSP kn"},
-    {0x42, "BSP raw"},    {0x44, "YawRate"},    {0x49, "Heading"},    {0x4A, "Hdg raw"},
-    {0x4D, "AWS kn"},     {0x4E, "AWS raw"},    {0x4F, "AWS m/s"},    {0x50, "AWS NMEA"},
-    {0x51, "AWA"},        {0x52, "AWA raw"},    {0x53, "TargetTWA"},  {0x55, "TWS kn"},
-    {0x56, "TWS m/s"},    {0x57, "TWA?"},       {0x59, "TWA"},        {0x64, "AvgSpd kn"},
-    {0x65, "AvgSpd raw"}, {0x69, "Course"},     {0x6A, "TWD"},        {0x75, "Timer"},
-    {0x77, "Polar%"},     {0x7C, "TargetBSP"},  {0x7D, "VMG?"},       {0x7F, "VMG kn"},
-    {0x81, "DR dist?"},   {0x82, "TideDrift"},  {0x83, "TideSet"},    {0x86, "BaroTrend"},
-    {0x87, "Baro"},       {0x8D, "Battery V"},  {0x9B, "Trim"},       {0x9C, "MastAngle"},
-    {0xC1, "Depth m"},    {0xC2, "Depth ft"},   {0xC3, "Depth fm"},   {0xCD, "Log NM"},
-    {0xCF, "Trip NM"},    {0xD3, "DR course"},  {0xDB, "LocalTime"},  {0xDC, "UTC"},
-    {0xE8, "COG T"},      {0xE9, "COG M"},      {0xEA, "SOG"},        {0xED, "XTE"},
-};
-
-const char *channelName(uint8_t id) {
-  for (const ChannelName &c : kChannels) {
-    if (c.id == id) return c.name;
-  }
-  return "?";
-}
-
-const char *commandName(uint8_t cmd) {
-  switch (cmd) {
-    case 0x00: return "probe/reset";
-    case 0x01: return "data";
-    case 0x03: return "NMEA FFD";
-    case 0x0B: case 0x0C: return "keep-alive";
-    case 0x20: case 0x21: case 0x22: return "alarm";
-    case 0x68: return "data req";
-    case 0x6A: return "data reply";
-    case 0xC8: return "FFD off";
-    case 0xC9: return "light";
-    case 0xCD: case 0xCE: return "damping";
-    case 0xFC: return "chan assign";
-    case 0xFD: return "assign ack";
-    case 0xFF: return "FFD startup";
-    default:   return "";
-  }
-}
-
 // Total record length (channel + format + data) from the low nibble of the format byte; 0 = unknown.
 size_t recordLength(uint8_t fmt) {
   switch (fmt & 0x0F) {
@@ -102,6 +70,100 @@ size_t recordLength(uint8_t fmt) {
     case 0xB: return 6;
     default:  return 0;
   }
+}
+
+// Adds one to the counter of `id` (inserted in id order; ignored when the table is full). Called under g_mux.
+void bump(BgNetCounter *table, int &count, int cap, uint8_t id, uint32_t now) {
+  int i = 0;
+  while (i < count && table[i].id < id) i++;
+  if (i == count || table[i].id != id) {
+    if (count == cap) return;
+    memmove(table + i + 1, table + i, (count - i) * sizeof(table[0]));
+    table[i] = {id, 0, 0};
+    count++;
+  }
+  table[i].count++;
+  table[i].last_ms = now;
+}
+
+// Statistics of a valid frame: source address, command and, for the data frames, the channel of each record.
+void countFrame(const uint8_t *f, size_t size) {
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&g_mux);
+  bump(g_sources, g_source_count, kBgNetMaxSources, f[1], now);
+  bump(g_commands, g_command_count, kBgNetMaxCommands, f[3], now);
+  if (f[3] == 0x01) {
+    const uint8_t *body = f + 5;
+    size_t i = 0;
+    while (i + 2 <= size) {
+      const size_t rec = recordLength(body[i + 1]);
+      if (rec == 0 || i + rec > size) break;
+      bump(g_channels, g_channel_count, kBgNetMaxChannels, body[i], now);
+      i += rec;
+    }
+  }
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void resetStats() {
+  portENTER_CRITICAL(&g_mux);
+  g_source_count = g_command_count = g_channel_count = 0;
+  g_bytes = g_frames_ok = g_frames_seeded = g_bad_body = g_resync_bytes = 0;
+  g_err_parity = g_err_frame = g_err_overflow = g_err_break = 0;
+  portEXIT_CRITICAL(&g_mux);
+  g_errors_seen = 0;
+  g_last_frame_ms = g_last_error_ms = 0;
+  g_last_bytes = g_last_frames = 0;
+  g_sample_len = 0;
+  g_len = 0;
+}
+
+const char *parityText(uint8_t p) { return p == kBgNetParityNone ? "N" : p == kBgNetParityEven ? "E" : "O"; }
+
+// Programs the UART with g_cfg (driver already installed by HardwareSerial::begin) and drops pending input.
+void applyConfig() {
+  uart_set_baudrate(UART_NUM_1, g_cfg.baud);
+  uart_set_parity(UART_NUM_1, g_cfg.parity == kBgNetParityNone   ? UART_PARITY_DISABLE
+                              : g_cfg.parity == kBgNetParityEven ? UART_PARITY_EVEN
+                                                                 : UART_PARITY_ODD);
+  uart_set_stop_bits(UART_NUM_1, g_cfg.stop_bits == 1 ? UART_STOP_BITS_1 : UART_STOP_BITS_2);
+  uint32_t inv = 0;
+  if (g_cfg.rx_inverted) inv |= UART_SIGNAL_RXD_INV;
+  if (g_cfg.tx_inverted) inv |= UART_SIGNAL_TXD_INV;
+  uart_set_line_inverse(UART_NUM_1, inv);  // Serial1
+  uart_flush_input(UART_NUM_1);
+  if (g_traces) {
+    Serial.printf("[BG] line: %lu baud 8%s%u, RX %s, TX %s\n", (unsigned long)g_cfg.baud, parityText(g_cfg.parity),
+                  (unsigned)g_cfg.stop_bits, g_cfg.rx_inverted ? "inverted" : "normal",
+                  g_cfg.tx_inverted ? "inverted" : "normal");
+  }
+}
+
+void loadConfig() {
+  Preferences prefs;
+  if (!prefs.begin("BgNet", true)) return;  // never saved: defaults
+  BgNetConfig c = kBgNetDefaultConfig;
+  c.baud = prefs.getUInt("baud", c.baud);
+  c.parity = (uint8_t)prefs.getUInt("parity", c.parity);
+  c.stop_bits = (uint8_t)prefs.getUInt("stop", c.stop_bits);
+  c.rx_inverted = prefs.getBool("rxinv", c.rx_inverted);
+  c.tx_inverted = prefs.getBool("txinv", c.tx_inverted);
+  prefs.end();
+  if (c.baud < 300 || c.baud > 1000000) c.baud = kBgNetDefaultConfig.baud;
+  if (c.parity > kBgNetParityOdd) c.parity = kBgNetDefaultConfig.parity;
+  if (c.stop_bits != 1 && c.stop_bits != 2) c.stop_bits = kBgNetDefaultConfig.stop_bits;
+  g_cfg = c;
+}
+
+void saveConfig() {
+  Preferences prefs;
+  if (!prefs.begin("BgNet", false)) return;
+  prefs.putUInt("baud", g_cfg.baud);
+  prefs.putUInt("parity", g_cfg.parity);
+  prefs.putUInt("stop", g_cfg.stop_bits);
+  prefs.putBool("rxinv", g_cfg.rx_inverted);
+  prefs.putBool("txinv", g_cfg.tx_inverted);
+  prefs.end();
 }
 
 uint8_t sum8(const uint8_t *p, size_t n) {
@@ -150,7 +212,7 @@ void printRecords(const uint8_t *body, size_t size) {
     const uint8_t *d = body + i + 2;
     static const uint16_t kDiv[4] = {1, 10, 100, 1000};
     const uint16_t div = kDiv[(fmt >> 6) & 3];
-    n += snprintf(line, sizeof(line), "      ch %02X %-11s fmt %02X:", ch, channelName(ch), fmt);
+    n += snprintf(line, sizeof(line), "      ch %02X %-11s fmt %02X:", ch, BgNet_ChannelName(ch), fmt);
     switch (fmt & 0x0F) {
       case 0x1: {  // signed 16-bit
         const int16_t v = (int16_t)((d[0] << 8) | d[1]);
@@ -193,7 +255,7 @@ void printFrame(const uint8_t *f, size_t size, bool seeded, uint32_t ms, int64_t
   char line[1024];  // up to 256 bytes in hex
   size_t n = printStamp(line, sizeof(line), ms, us);
   n += snprintf(line + n, sizeof(line) - n, " to=%02X from=%02X cmd=%02X %-11s len=%3u%s |", f[0], f[1], f[3],
-                commandName(f[3]), (unsigned)size, seeded ? " (cs seed 56)" : "");
+                BgNet_CommandName(f[3]), (unsigned)size, seeded ? " (cs seed 56)" : "");
   printHex(line, sizeof(line), n, f + 5, size + 1);
   Serial.println(line);
   if (f[3] == 0x01) printRecords(f + 5, size);
@@ -228,6 +290,7 @@ void parse() {
       g_frames_ok++;
       g_last_frame_ms = millis();
       if (seeded) g_frames_seeded++;
+      countFrame(g_buf, size);
       printFrame(g_buf, size, seeded, g_ms[total - 1], g_us[total - 1]);
       drop(total);
     } else {
@@ -256,9 +319,10 @@ void report() {
   g_last_bytes = g_bytes;
   g_last_frames = g_frames_ok;
 
-  Serial.printf("[BG] %u baud 8O2 RX=GPIO%d | bytes=%lu (%.0f/s) frames=%lu (%.1f/s, %lu seeded) badBody=%lu "
+  Serial.printf("[BG] %lu baud 8%s%u RX=GPIO%d | bytes=%lu (%.0f/s) frames=%lu (%.1f/s, %lu seeded) badBody=%lu "
                 "resync=%lu | parityErr=%lu frameErr=%lu overflow=%lu break=%lu suppressed=%lu\n",
-                (unsigned)BGNET_BAUD, BGNET_RX_PIN, (unsigned long)g_bytes, bps, (unsigned long)g_frames_ok, fps,
+                (unsigned long)g_cfg.baud, parityText(g_cfg.parity), (unsigned)g_cfg.stop_bits, BGNET_RX_PIN,
+                (unsigned long)g_bytes, bps, (unsigned long)g_frames_ok, fps,
                 (unsigned long)g_frames_seeded, (unsigned long)g_bad_body, (unsigned long)g_resync_bytes,
                 (unsigned long)g_err_parity, (unsigned long)g_err_frame, (unsigned long)g_err_overflow,
                 (unsigned long)g_err_break, (unsigned long)g_suppressed);
@@ -300,17 +364,31 @@ void BgNet_Begin(bool traces) {
       default: break;
     }
   });
-  g_uart.begin(BGNET_BAUD, SERIAL_8O2, BGNET_RX_PIN, BGNET_TX_PIN);
-  uart_set_line_inverse(UART_NUM_1, UART_SIGNAL_TXD_INV);  // Serial1; TX idle low = open-collector transistor off
+  loadConfig();
+  g_uart.begin(g_cfg.baud, SERIAL_8O2, BGNET_RX_PIN, BGNET_TX_PIN);
   if (traces) {
-    Serial.printf("[BG] B&G Network started: %u baud 8O2, RX=GPIO%d (SP3485 RO), TX=GPIO%d inverted (open collector), "
+    Serial.printf("[BG] B&G Network started: RX=GPIO%d (SP3485 RO), TX=GPIO%d (open collector), "
                   "GPIO%d held high (SP3485 receive only)\n",
-                  (unsigned)BGNET_BAUD, BGNET_RX_PIN, BGNET_TX_PIN, BGNET_RS485_DI_PIN);
+                  BGNET_RX_PIN, BGNET_TX_PIN, BGNET_RS485_DI_PIN);
   }
+  applyConfig();  // parity, stop bits, polarities (TX inverted by default: idle UART = transistor off)
   g_last_report_ms = millis();
 }
 
 void BgNet_Loop() {
+  if (g_cfg_pending) {
+    portENTER_CRITICAL(&g_mux);
+    g_cfg = g_pending_cfg;
+    g_cfg_pending = false;
+    portEXIT_CRITICAL(&g_mux);
+    applyConfig();
+    saveConfig();
+    resetStats();
+  }
+  if (g_reset_pending) {
+    g_reset_pending = false;
+    resetStats();
+  }
   int avail = g_uart.available();
   const uint32_t ms = millis();
   struct timeval tv;
@@ -341,4 +419,40 @@ int BgNet_Link() {
   if (g_frames_ok > 0 && now - g_last_frame_ms < 2000) return 1;
   if (g_last_error_ms != 0 && now - g_last_error_ms < 2000) return 2;
   return 0;
+}
+
+BgNetConfig BgNet_GetConfig() {
+  portENTER_CRITICAL(&g_mux);
+  const BgNetConfig c = g_cfg_pending ? g_pending_cfg : g_cfg;
+  portEXIT_CRITICAL(&g_mux);
+  return c;
+}
+
+void BgNet_SetConfig(const BgNetConfig &config) {
+  portENTER_CRITICAL(&g_mux);
+  g_pending_cfg = config;
+  g_cfg_pending = true;
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void BgNet_ResetStats() { g_reset_pending = true; }
+
+void BgNet_GetStats(BgNetStats *out) {
+  portENTER_CRITICAL(&g_mux);
+  out->bytes = g_bytes;
+  out->frames_ok = g_frames_ok;
+  out->frames_seeded = g_frames_seeded;
+  out->bad_checksum = g_bad_body;
+  out->resync_bytes = g_resync_bytes;
+  out->err_parity = g_err_parity;
+  out->err_frame = g_err_frame;
+  out->err_overflow = g_err_overflow;
+  out->err_break = g_err_break;
+  out->source_count = g_source_count;
+  out->command_count = g_command_count;
+  out->channel_count = g_channel_count;
+  memcpy(out->sources, g_sources, g_source_count * sizeof(g_sources[0]));
+  memcpy(out->commands, g_commands, g_command_count * sizeof(g_commands[0]));
+  memcpy(out->channels, g_channels, g_channel_count * sizeof(g_channels[0]));
+  portEXIT_CRITICAL(&g_mux);
 }

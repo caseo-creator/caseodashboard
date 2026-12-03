@@ -1,5 +1,5 @@
-// Settings page: units, damping, backlight and demo mode. Saved in the "Units_Space" flash
-// namespace (demo mode excepted). The backlight slider acts live; Cancel restores it.
+// Settings page: units, damping, backlight, demo mode, and the button to the B&G Network debug page. Saved in the
+// "Units_Space" flash namespace (demo mode excepted). The backlight slider acts live; Cancel restores it.
 
 #include "ui_internal.h"
 
@@ -78,6 +78,22 @@ void onBacklight(lv_event_t *e) {
   g_settings = saved;
 }
 
+void onDebugPage(lv_event_t *e) {
+  beep();
+  showDebugPage((DebugPage)(intptr_t)lv_event_get_user_data(e));
+}
+
+// Link to a debug page: accent pill with a chevron, so that it does not look like the dropdowns above.
+lv_obj_t *debugLink(lv_obj_t *parent, const char *text, DebugPage page) {
+  lv_obj_t *b = makeButton(parent, "", onDebugPage, (void *)(intptr_t)page);
+  lv_obj_add_style(b, &st_btn_nav, 0);
+  lv_obj_set_size(b, 216, 56);
+  lv_obj_t *l = lv_obj_get_child(b, 0);
+  lv_label_set_text_fmt(l, "%s " LV_SYMBOL_RIGHT, text);
+  lv_obj_set_style_text_font(l, &ui_f22, 0);
+  return b;
+}
+
 void onDemo(lv_event_t *) { setDemo(lv_obj_has_state(s_demo, LV_STATE_CHECKED)); }
 
 void loadWidgets() {
@@ -131,6 +147,18 @@ void settingsBuild(lv_obj_t *tile) {
   s_depth = dropdown(left, "Profondeur", "Mètres\nPieds");
   s_distance = dropdown(left, "Distance", "Milles marins\nKilomètres\nMilles terr.");
   s_position = dropdown(left, "Position", "DD MM.mm'\nDD.dddd\nDD MM' SS\"");
+  lv_obj_t *diag = lv_obj_create(left);  // "Diagnostic" title above the two links
+  lv_obj_remove_style_all(diag);
+  lv_obj_set_size(diag, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(diag, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_flex_align(diag, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(diag, 10, 0);
+  lv_obj_t *diag_title = lv_label_create(diag);
+  lv_obj_add_style(diag_title, &st_title, 0);
+  lv_obj_set_width(diag_title, LV_PCT(100));
+  lv_label_set_text(diag_title, "Diagnostic des bus");
+  debugLink(diag, "NMEA2000", DebugPage::kN2k);
+  debugLink(diag, "B&G Network", DebugPage::kBgNet);
 
   lv_obj_t *right = makePanel(tile);
   lv_obj_set_size(right, 484, 512);

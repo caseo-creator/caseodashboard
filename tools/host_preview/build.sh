@@ -13,7 +13,7 @@ if [ ! -f liblvgl.a ]; then
   ar rcs liblvgl.a lvobj/*.o
 fi
 rm -rf app && mkdir app
-cp $SK/src/ui_*.cpp $SK/src/ui_*.h $SK/src/ui_*.c $SK/src/tides* $SK/src/n2k_time.h $SK/src/n2k_extra.h $SK/src/n2k_data.h $SK/src/bgnet.h $SK/src/trip.* $SK/src/lvgl_arduino_lcd7b.h app/
+cp $SK/src/ui_*.cpp $SK/src/ui_*.h $SK/src/ui_*.c $SK/src/tides* $SK/src/n2k_time.h $SK/src/n2k_extra.h $SK/src/n2k_data.h $SK/src/bgnet.h $SK/src/bgnet_names.cpp $SK/src/n2k_stats.h $SK/src/n2k_pgn_names.cpp $SK/src/trip.* $SK/src/lvgl_arduino_lcd7b.h app/
 cp ../stubs/lcd7b_board.h app/
 for f in app/*.c; do gcc $FL -c $f -o ${f%.c}.o; done
 g++ -std=gnu++17 $FL app/*.cpp ../stubs/host_stubs.cpp ../stubs/main.cpp app/*.o liblvgl.a -lm -o ui_host

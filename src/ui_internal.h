@@ -80,12 +80,13 @@ void formatSide(char *val, size_t cap, const char **side, float angle);
 // ---------------------------------------------------------------------------------------------------------------
 // Styles and widget helpers
 // ---------------------------------------------------------------------------------------------------------------
-extern lv_font_t ui_f26, ui_f36, ui_f48;  // Montserrat 26 / 36 / 48 with French accents
+extern lv_font_t ui_f16, ui_f22, ui_f26, ui_f36, ui_f48;  // Montserrat 16 / 22 / 26 / 36 / 48 with French accents
 void initFonts();
 extern lv_style_t st_screen, st_card, st_title, st_value, st_unit, st_big, st_mid;
 extern lv_style_t st_scale_main, st_scale_ticks, st_scale_major, st_sec_port, st_sec_stbd;
 extern lv_style_t st_bar_bg, st_bar_ind_port, st_bar_ind_stbd;
 extern lv_style_t st_btn, st_btn_checked, st_btn_disabled, st_btn_port, st_btn_stbd;
+extern lv_style_t st_btn_nav;  // button opening another page (accent outline, pill)
 
 struct ValueCard {
   lv_obj_t *card;
@@ -150,6 +151,47 @@ void tripBuild(lv_obj_t *tile);
 void tripRefresh();
 void settingsBuild(lv_obj_t *tile);
 void settingsShow();       // called when the settings page becomes visible
+// Bus debug pages, below the settings page (opened from the settings buttons, not by swiping).
+void bgnetBuild(lv_obj_t *tile);
+void bgnetShow();
+void bgnetRefresh();
+void n2kDebugBuild(lv_obj_t *tile);
+void n2kDebugShow();
+void n2kDebugRefresh();
+enum class DebugPage { kN2k, kBgNet };
+void showDebugPage(DebugPage page);
+void showSettingsPage();
+
+// Debug page building blocks (ui_debug_widgets.cpp). Layout: left panel (title, settings, buttons), right column with
+// a row of counter tiles and a row of lists.
+constexpr int32_t kDebugLeftW = 330;
+lv_obj_t *debugLeftPanel(lv_obj_t *tile, const char *title);
+lv_obj_t *debugDropdown(lv_obj_t *parent, const char *title, const char *options);
+lv_obj_t *debugInfo(lv_obj_t *parent, const char *title);  // "title   value" row, returns the value label
+lv_obj_t *debugButtons(lv_obj_t *left);                    // wrapping row for the buttons
+lv_obj_t *debugRight(lv_obj_t *tile);
+struct DebugCounter {
+  lv_obj_t *value;
+  lv_obj_t *detail;
+};
+DebugCounter debugCounter(lv_obj_t *right, const char *title);
+struct DebugList {
+  lv_obj_t *box;    // scrollable rows
+  lv_obj_t *count;  // number of entries, next to the title
+  int cols, rows;
+  int32_t widths[4];
+  bool right[4];
+};
+DebugList debugList(lv_obj_t *right, const char *title, int cols, const char *const *headers, const int32_t *widths,
+                    const bool *right_aligned);
+void debugListRow(DebugList &list, int index, const char *const *cells);
+void debugListEnd(DebugList &list, int count);  // hides the rows from `count` on
+void debugAge(char *out, size_t cap, uint32_t age_ms);  // "0.4 s", "12 s", "5 min", "2 h"
+struct DebugRate {  // per second rate of a counter, over 2 s windows
+  uint32_t last_ms = 0, last_count = 0;
+  float rate = 0;
+  void update(uint32_t now, uint32_t count);
+};
 // Dial images: rendered once per palette at start-up (styles already set to palette `pal`), then swapped.
 void windRenderDial(int pal);
 void windShowPalette();

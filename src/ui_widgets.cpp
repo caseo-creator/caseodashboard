@@ -16,7 +16,7 @@
 #include "bgnet.h"
 #include "trip.h"
 
-extern "C" const lv_font_t ui_font_fr_26, ui_font_fr_36, ui_font_fr_48;  // ui_font_fr.c (tools/gen_fonts.py)
+extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_fr_36, ui_font_fr_48;  // ui_font_fr.c (tools/gen_fonts.py)
 
 LV_FONT_DECLARE(ui_font_big90);  // Montserrat ExtraBold 90 (ui_font_big90.c)
 
@@ -261,9 +261,13 @@ lv_style_t st_screen, st_card, st_title, st_value, st_unit, st_big, st_mid;
 lv_style_t st_scale_main, st_scale_ticks, st_scale_major, st_sec_port, st_sec_stbd;
 lv_style_t st_bar_bg, st_bar_ind_port, st_bar_ind_stbd;
 // Built-in Montserrat fonts (ASCII only) completed with the accented characters of ui_font_fr.c.
-lv_font_t ui_f26, ui_f36, ui_f48;
+lv_font_t ui_f16, ui_f22, ui_f26, ui_f36, ui_f48;
 
 void initFonts() {
+  ui_f16 = lv_font_montserrat_16;
+  ui_f16.fallback = &ui_font_fr_16;
+  ui_f22 = lv_font_montserrat_22;
+  ui_f22.fallback = &ui_font_fr_22;
   ui_f26 = lv_font_montserrat_26;
   ui_f26.fallback = &ui_font_fr_26;
   ui_f36 = lv_font_montserrat_36;
@@ -272,7 +276,7 @@ void initFonts() {
   ui_f48.fallback = &ui_font_fr_48;
 }
 
-lv_style_t st_btn, st_btn_checked, st_btn_disabled, st_btn_port, st_btn_stbd;
+lv_style_t st_btn, st_btn_checked, st_btn_disabled, st_btn_port, st_btn_stbd, st_btn_nav;
 static lv_style_t st_topbar;
 
 static void initStyles() {
@@ -345,6 +349,10 @@ static void initStyles() {
   lv_style_set_opa(&st_btn_disabled, LV_OPA_40);
   lv_style_init(&st_btn_port);
   lv_style_init(&st_btn_stbd);
+  lv_style_init(&st_btn_nav);  // link to another page: accent outline and text, pill shape
+  lv_style_set_radius(&st_btn_nav, LV_RADIUS_CIRCLE);
+  lv_style_set_border_width(&st_btn_nav, 2);
+  lv_style_set_bg_opa(&st_btn_nav, LV_OPA_TRANSP);
 }
 
 static void setStyleColors(const Palette &p) {
@@ -390,6 +398,8 @@ static void setStyleColors(const Palette &p) {
   lv_style_set_bg_color(&st_btn_stbd, stbd);
   lv_style_set_border_color(&st_btn_stbd, stbd);
   lv_style_set_text_color(&st_btn_stbd, lv_color_hex(0xFFFFFF));
+  lv_style_set_border_color(&st_btn_nav, accent);
+  lv_style_set_text_color(&st_btn_nav, accent);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -636,6 +646,10 @@ void setMarker(Marker &m, bool visible, float screen_angle) {
 namespace {
 
 enum Page { kWind, kTides, kTrip, kSettings, kPageCount };
+constexpr int kDebugPage = kPageCount;  // bus debug pages, tile (kSettings, 1): reached from the settings page only
+// The debug tile holds the NMEA2000 and the B&G Network pages, one of them hidden.
+lv_obj_t *g_debug_view[2] = {};
+DebugPage g_debug_page = DebugPage::kN2k;
 const char *const kTitle = "Cas\xC3\xA9o";  // same title on every page
 
 lv_obj_t *g_title = nullptr;
@@ -659,7 +673,9 @@ void updateSourceLabel() {
 
 void updateArrows() {
   if (g_prev_btn != nullptr) lv_obj_set_state(g_prev_btn, LV_STATE_DISABLED, g_page == 0);
-  if (g_next_btn != nullptr) lv_obj_set_state(g_next_btn, LV_STATE_DISABLED, g_page == kPageCount - 1);
+  if (g_next_btn != nullptr) {
+    lv_obj_set_state(g_next_btn, LV_STATE_DISABLED, g_page == kPageCount - 1 || g_page == kDebugPage);
+  }
 }
 
 // A full-screen restyle is a heavy PSRAM burst that can leave the RGB panel shifted: the backlight is switched off
@@ -687,10 +703,15 @@ void onTileChanged(lv_event_t *e) {
   lv_obj_t *tv = static_cast<lv_obj_t *>(lv_event_get_target(e));
   lv_obj_t *tile = lv_tileview_get_tile_active(tv);
   const int32_t col = lv_obj_get_x(tile) / lv_obj_get_width(tv);
+  const int32_t row = lv_obj_get_y(tile) / lv_obj_get_height(tv);
   if (col < 0 || col >= kPageCount) return;
-  g_page = col;
+  g_page = row == 1 ? kDebugPage : col;
   updateArrows();
   if (g_page == kSettings) settingsShow();
+  if (g_page == kDebugPage) {
+    if (g_debug_page == DebugPage::kN2k) n2kDebugShow();
+    else bgnetShow();
+  }
 }
 
 // End of a tile slide: resynchronise the panel in case the full-screen animation left the image shifted.
@@ -701,6 +722,13 @@ void onScrollEnd(lv_event_t *) {
 // Top-bar arrows: slide to the previous / next page (no wrap-around).
 void onPageArrow(lv_event_t *e) {
   const int step = (int)(intptr_t)lv_event_get_user_data(e);
+  if (g_page == kDebugPage) {  // the left arrow goes back up to the settings
+    if (step < 0) {
+      beep();
+      showSettingsPage();
+    }
+    return;
+  }
   const int target = g_page + step;
   if (target < 0 || target >= kPageCount) return;
   beep();
@@ -920,6 +948,10 @@ void refreshTimer(lv_timer_t *) {
     case kWind: windRefresh(); break;
     case kTrip: tripRefresh(); break;
     case kTides: tidesRefresh(); break;
+    case kDebugPage:
+      if (g_debug_page == DebugPage::kN2k) n2kDebugRefresh();
+      else bgnetRefresh();
+      break;
     default: break;
   }
   {
@@ -932,6 +964,14 @@ void refreshTimer(lv_timer_t *) {
 }
 
 }  // namespace
+
+void showDebugPage(DebugPage page) {
+  g_debug_page = page;
+  for (int i = 0; i < 2; i++) lv_obj_set_flag(g_debug_view[i], LV_OBJ_FLAG_HIDDEN, i != (int)page);
+  lv_tileview_set_tile_by_index(g_tiles, kSettings, 1, LV_ANIM_ON);
+}
+void showSettingsPage() { lv_tileview_set_tile_by_index(g_tiles, kSettings, 0, LV_ANIM_ON); }
+
 }  // namespace ui
 
 using namespace ui;
@@ -975,6 +1015,17 @@ void UiWidgets_Init() {
   tidesBuild(tiles[kTides]);
   tripBuild(tiles[kTrip]);
   settingsBuild(tiles[kSettings]);
+  lv_obj_t *debug_tile = lv_tileview_add_tile(g_tiles, kSettings, 1, LV_DIR_NONE);
+  lv_obj_remove_flag(debug_tile, LV_OBJ_FLAG_SCROLLABLE);
+  for (int i = 0; i < 2; i++) {
+    g_debug_view[i] = lv_obj_create(debug_tile);
+    lv_obj_remove_style_all(g_debug_view[i]);
+    lv_obj_set_size(g_debug_view[i], LV_PCT(100), LV_PCT(100));
+    lv_obj_remove_flag(g_debug_view[i], LV_OBJ_FLAG_SCROLLABLE);
+  }
+  n2kDebugBuild(g_debug_view[(int)DebugPage::kN2k]);
+  bgnetBuild(g_debug_view[(int)DebugPage::kBgNet]);
+  lv_obj_add_flag(g_debug_view[(int)DebugPage::kBgNet], LV_OBJ_FLAG_HIDDEN);
 
   lv_screen_load(scr);
   lv_obj_update_layout(scr);

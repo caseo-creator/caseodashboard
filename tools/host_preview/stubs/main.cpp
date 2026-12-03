@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui_widgets.h"
+#include "ui_internal.h"
 extern uint32_t g_host_ms;
 static uint16_t fb[1024 * 600];
 static uint16_t drawbuf[1024 * 600];
@@ -48,6 +49,13 @@ int main() {
     snprintf(name, sizeof(name), "page%d.raw", p);
     save(name);
   }
+  // Bus debug pages (below the settings).
+  ui::showDebugPage(ui::DebugPage::kN2k);
+  run(3000);
+  save("n2k.raw");
+  ui::showDebugPage(ui::DebugPage::kBgNet);
+  run(3000);
+  save("bgnet.raw");
   // Tides page after pressing "+6h" twice (checks the time selection).
   lv_tileview_set_tile_by_index(tv, 1, 0, LV_ANIM_OFF);
   for (int k = 0; k < 2; k++) {
