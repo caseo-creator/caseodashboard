@@ -92,6 +92,7 @@ void BgNet_FormatValue(const BgNetCounter &c, char *out, size_t cap) {
 
 const char *BgNet_PilotAlarmText(uint16_t code) {
   switch (code) {
+    case 3: return "Moteur de barre";  // "RUD DRV" on the B&G display (rudder drive fault)
     case 6: return "Pas de NMEA";  // GPS steering without navigation data (seen on the controller as "no nmea")
     default: return "";
   }
