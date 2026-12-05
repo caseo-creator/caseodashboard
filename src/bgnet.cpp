@@ -159,7 +159,7 @@ void decodeRecord(uint8_t src, uint8_t ch, uint8_t fmt, const uint8_t *d, size_t
       g_pilot.source = src;
       g_pilot.mode = (v & 0x0500) ? kBgNetPilotAuto : kBgNetPilotStandby;
       g_pilot.engaging = (v & 0x0400) != 0;
-      g_pilot.gps = (v & 0x0002) != 0;
+      g_pilot.steer = (uint8_t)(v & 0x0F);
       g_pilot.adjusting = (v & 0x0020) != 0;
       g_pilot.last_ms = now;
       break;
@@ -315,9 +315,10 @@ void printRecords(const uint8_t *body, size_t size) {
         const uint16_t v = u16(d);
         n += snprintf(line + n, sizeof(line) - n, " %g (%04X)", (double)v / div, (unsigned)v);
         if (ch == 0xB5) {
-          n += snprintf(line + n, sizeof(line) - n, " %s%s%s%s", (v & 0x0500) ? "AUTO" : "STANDBY",
-                        (v & 0x0400) ? " engaging" : "", (v & 0x0020) ? " course-changed" : "",
-                        (v & 0x0002) ? " GPS" : "");
+          static const char *const kSteer[] = {"?", "COMP", "?", "NAV", "VANE"};
+          n += snprintf(line + n, sizeof(line) - n, " %s %s%s%s", (v & 0x0500) ? "AUTO" : "STANDBY",
+                        (v & 0x0F) <= 4 ? kSteer[v & 0x0F] : "?", (v & 0x0400) ? " engaging" : "",
+                        (v & 0x0020) ? " course-changed" : "");
         }
         break;
       }

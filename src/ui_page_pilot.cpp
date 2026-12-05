@@ -103,8 +103,8 @@ void pilotRefresh() {
     const bool autopilot = p.mode == kBgNetPilotAuto;
     setText(s_mode, autopilot ? "AUTO" : "VEILLE");
     lv_obj_set_style_text_color(s_mode, lv_color_hex(autopilot ? pal.awa : pal.text), 0);
-    snprintf(buf, sizeof(buf), "%s%s%sÉtat %04X", p.engaging ? "Engagement…  " : "",
-             p.adjusting ? "Cap modifié  " : "", p.gps ? "GPS  " : "", p.status);
+    snprintf(buf, sizeof(buf), "%s  %s%sÉtat %04X", BgNet_SteerModeName(p.steer),
+             p.engaging ? "Engagement…  " : "", p.adjusting ? "Cap modifié  " : "", p.status);
     setText(s_info, buf);
     if (p.alarm != 0) {
       const char *text = BgNet_PilotAlarmText(p.alarm);

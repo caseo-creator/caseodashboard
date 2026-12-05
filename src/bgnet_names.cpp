@@ -98,3 +98,16 @@ const char *BgNet_PilotAlarmText(uint16_t code) {
     default: return "";
   }
 }
+
+const char *BgNet_SteerModeName(uint8_t steer) {
+  switch (steer) {
+    case kBgNetSteerCompass: return "Compas";
+    case kBgNetSteerNav: return "Nav";
+    case kBgNetSteerVane: return "Vent";
+    default: {
+      static char buf[12];
+      snprintf(buf, sizeof(buf), "Mode %u", steer);
+      return buf;
+    }
+  }
+}

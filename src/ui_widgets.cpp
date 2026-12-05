@@ -129,6 +129,7 @@ void readDemo(Data &d) {
   d.pilot.mode = kBgNetPilotAuto;
   d.pilot.source = 0x12;
   d.pilot.engaging = t_tack < 4.0f;
+  d.pilot.steer = kBgNetSteerCompass;
   d.pilot.status = d.pilot.engaging ? 0x1501 : 0x1101;
   d.pilot.heading = (int16_t)lroundf(d.hdg) % 360;
   d.pilot.locked_heading = port_tack ? 305 : 215;

@@ -115,10 +115,12 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 //   ch 0xA6 fmt 08: locked heading (degrees), sent while in auto (and once when going back to standby); follows the
 //                   +1 / -1 course changes at once
 //   ch 0xA7 fmt 08: heading when auto was engaged (does not follow the +1 / -1 changes)
-//   ch 0xB5 fmt 08: status bit field. Seen: 1001 standby, 1501 for ~4 s while auto engages, 1101 and 1901 auto, 1921
-//                   for ~4 s after a course change, 1103 for an instant when GPS steering is requested.
-//                   0x0100 = auto, 0x0400 = auto engaging, 0x0020 = course just changed, 0x0002 = GPS,
-//                   0x0800 = not known yet (seen in auto)
+//   ch 0xB5 fmt 08: status. Seen: 1001 standby, 1501 for ~4 s while auto engages, 1101 and 1901 auto, 1921 for
+//                   ~4 s after a course change, 1103 when nav steering is engaged, 1004 / 1003 in standby after
+//                   choosing the vane / nav mode on the controller.
+//                   Low nibble = steering mode: 1 compass ("COMP"), 3 navigation ("NAV"), 4 wind vane ("VANE").
+//                   0x0100 = auto, 0x0400 = auto engaging, 0x0020 = course just changed, 0x0800 = not known yet
+//   (ch 0xA6 and 0xA7 are sent as 0 when the steering mode is changed in standby)
 //   ch 0x07: pilot alarm. fmt 0F (blank) = none; fmt 08 / 18 = alarm code (3: rudder drive fault, "RUD DRV" on the
 //            B&G display; 6: GPS steering requested without NMEA navigation data, "no nmea" on the controller; 12: network
 //            error, "NET ERR" on the B&G display); fmt 17 = 8 character text, alternating
@@ -136,6 +138,7 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 #ifndef BGNET_RUDDER_SIGN
 #define BGNET_RUDDER_SIGN 1  // -1 if the angle comes out on the wrong side (+ = starboard on the display)
 #endif
+enum BgNetSteerMode : uint8_t { kBgNetSteerCompass = 1, kBgNetSteerNav = 3, kBgNetSteerVane = 4 };
 enum BgNetPilotMode : uint8_t { kBgNetPilotUnknown = 0, kBgNetPilotStandby = 1, kBgNetPilotAuto = 2 };
 struct BgNetPilot {
   uint8_t mode;            // BgNetPilotMode, from the status bit field
@@ -145,13 +148,15 @@ struct BgNetPilot {
   int16_t locked_heading;  // degrees, -1 when unknown or in standby
   uint32_t last_ms;        // millis() of the last status
   bool engaging;           // auto being engaged (0x0400)
-  bool gps;                // GPS steering requested (0x0002)
+  uint8_t steer;           // steering mode (BgNetSteerMode, status low nibble)
   uint16_t alarm;          // alarm code (ch 0x07), 0 = none
   char alarm_text[9];      // last alarm word ("PILOT", "FAULT"...) trimmed, "" when none
   bool adjusting;          // locked heading changed in the last seconds (0x0020)
 };
 // True while a pilot status was received in the last 5 s.
 bool BgNet_GetPilot(BgNetPilot *out);
+// Short French name of a steering mode ("Compas", "Nav", "Vent"; "Mode n" when unknown).
+const char *BgNet_SteerModeName(uint8_t steer);
 // Short French text of a pilot alarm code ("" when unknown).
 const char *BgNet_PilotAlarmText(uint16_t code);
 // Rudder angle (degrees, + starboard) from BGNET_RUDDER_CHANNEL; false when not received in the last 3 s.
