@@ -120,7 +120,8 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 //                   0x0100 = auto, 0x0400 = auto engaging, 0x0020 = course just changed, 0x0002 = GPS,
 //                   0x0800 = not known yet (seen in auto)
 //   ch 0x07: pilot alarm. fmt 0F (blank) = none; fmt 08 / 18 = alarm code (3: rudder drive fault, "RUD DRV" on the
-//            B&G display; 6: GPS steering requested without NMEA navigation data, "no nmea" on the controller); fmt 17 = 8 character text, alternating
+//            B&G display; 6: GPS steering requested without NMEA navigation data, "no nmea" on the controller; 12: network
+//            error, "NET ERR" on the B&G display); fmt 17 = 8 character text, alternating
 //            " PILOT " / " FAULT " every second until the alarm is acknowledged
 //   ch 0x0B fmt 01: signed, 10..11 at rest: taken as the rudder angle (degrees, to be confirmed by moving the rudder)
 //   ch 0xBA, 0x76, 0xAF: always blank (fmt 0F) so far
