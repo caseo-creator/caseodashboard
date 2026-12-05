@@ -43,7 +43,7 @@ int main() {
   for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++)
     if (lv_obj_check_type(lv_obj_get_child(scr, i), &lv_tileview_class)) tv = lv_obj_get_child(scr, i);
   char name[32];
-  for (int p = 0; p < 4; p++) {
+  for (int p = 0; p < 5; p++) {  // wind, pilot, tides, trip, settings
     lv_tileview_set_tile_by_index(tv, p, 0, LV_ANIM_OFF);
     run(1500);
     snprintf(name, sizeof(name), "page%d.raw", p);
@@ -57,13 +57,13 @@ int main() {
   run(3000);
   save("bgnet.raw");
   // Tides page after pressing "+6h" twice (checks the time selection).
-  lv_tileview_set_tile_by_index(tv, 1, 0, LV_ANIM_OFF);
+  lv_tileview_set_tile_by_index(tv, 2, 0, LV_ANIM_OFF);
   for (int k = 0; k < 2; k++) {
     lv_obj_t *b = find_label(scr, "+6h");
     if (b) lv_obj_send_event(lv_obj_get_parent(b), LV_EVENT_CLICKED, NULL);
   }
   run(500);
-  save("page4_shift.raw");
+  save("tides_shift.raw");
   // Theme button (top bar child 6): one capture per palette.
   lv_obj_t *bar = lv_obj_get_child(scr, 0);
   lv_obj_t *pal = lv_obj_get_child(bar, 6);

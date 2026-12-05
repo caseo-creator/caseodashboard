@@ -5,6 +5,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include <time.h>
+#include "bgnet.h"
 
 namespace ui {
 
@@ -42,6 +43,8 @@ struct Data {
   bool btw_ok, dtw_ok, xte_ok, etw_ok;
   float btw, dtw, xte;  // deg, nm, nm (signed: - port, + stbd)
   int etw_days, etw_hours, etw_minutes;
+  bool pilot_ok;     // autopilot status received from the B&G Network
+  BgNetPilot pilot;
 };
 extern Data g_data;
 extern bool g_demo;  // true: simulated values
@@ -102,6 +105,9 @@ lv_obj_t *makeButton(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void 
 // Symmetrical bar (port red to the left, starboard green to the right).
 lv_obj_t *makeSideBar(lv_obj_t *parent, int32_t range);
 void setSideBar(lv_obj_t *bar, int32_t value);
+// "Barre" card: title, angle text and side bar; refreshRudder() shows g_data.rudder in it.
+lv_obj_t *makeRudderCard(lv_obj_t *parent, lv_obj_t **bar, lv_obj_t **value);
+void refreshRudder(lv_obj_t *bar, lv_obj_t *value);
 
 // The 7" panel has non-square pixels: 1024 x 600 on a 154.2 x 85.9 mm active area, i.e. 0.1506 mm wide for
 // 0.1432 mm high. Round shapes are drawn this much narrower in pixels so that they look round on the glass.
@@ -145,6 +151,8 @@ void setDemo(bool on);
 
 void tidesBuild(lv_obj_t *tile);
 void tidesRefresh();
+void pilotBuild(lv_obj_t *tile);
+void pilotRefresh();
 void windBuild(lv_obj_t *tile);
 void windRefresh();
 void tripBuild(lv_obj_t *tile);

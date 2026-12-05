@@ -82,6 +82,9 @@ struct BgNetCounter {
   uint8_t id;        // source address, command or channel
   uint32_t count;    // frames (records for the channels)
   uint32_t last_ms;  // millis() of the last one
+  uint8_t fmt;       // channels: format byte of the last record
+  uint8_t len;       // channels: data bytes of the last record; commands: body bytes of the last frame (max 6 kept)
+  uint8_t data[6];   // those bytes
 };
 constexpr int kBgNetMaxSources = 32;
 constexpr int kBgNetMaxCommands = 32;
@@ -102,6 +105,56 @@ struct BgNetStats {
 void BgNet_GetStats(BgNetStats *out);
 // Clears every counter (applied by BgNet_Loop()).
 void BgNet_ResetStats();
+
+// Last value of a channel as text (decoded number, or hex when the format is unknown or the channel is a bit field).
+void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Autopilot (pilot computer data, decoded from the traces of an ACP2, source 0x12)
+//   ch 0x49 fmt 08: heading (degrees), sent all the time
+//   ch 0xA6 fmt 08: locked heading (degrees), sent while in auto (and once when going back to standby); follows the
+//                   +1 / -1 course changes at once
+//   ch 0xA7 fmt 08: heading when auto was engaged (does not follow the +1 / -1 changes)
+//   ch 0xB5 fmt 08: status bit field. Seen: 1001 standby, 1501 for ~4 s while auto engages, 1101 and 1901 auto, 1921
+//                   for ~4 s after a course change, 1103 for an instant when GPS steering is requested.
+//                   0x0100 = auto, 0x0400 = auto engaging, 0x0020 = course just changed, 0x0002 = GPS,
+//                   0x0800 = not known yet (seen in auto)
+//   ch 0x07: pilot alarm. fmt 0F (blank) = none; fmt 08 / 18 = alarm code (6 when GPS steering is requested without
+//            NMEA navigation data: "no nmea" on the controller); fmt 17 = 8 character text, alternating
+//            " PILOT " / " FAULT " every second until the alarm is acknowledged
+//   ch 0x0B fmt 01: signed, 10..11 at rest: taken as the rudder angle (degrees, to be confirmed by moving the rudder)
+//   ch 0xBA, 0x76, 0xAF: always blank (fmt 0F) so far
+//   cmd 0xFD from the pilot to the controller (0x51) after each of its commands: one byte, most likely a sequence
+//            number (0E then 0F for two successive +1 / -1 presses; 08, 09, 0C, 0D, 0B, 0E seen otherwise)
+// Format byte: low nibble = layout (1 / 8: 16-bit signed / unsigned, 7: 8 characters, F: no value), bits 7-6 =
+// divisor (1, 10, 100, 1000).
+// ---------------------------------------------------------------------------------------------------------------
+#ifndef BGNET_RUDDER_CHANNEL
+#define BGNET_RUDDER_CHANNEL 0x0B
+#endif
+#ifndef BGNET_RUDDER_SIGN
+#define BGNET_RUDDER_SIGN 1  // -1 if the angle comes out on the wrong side (+ = starboard on the display)
+#endif
+enum BgNetPilotMode : uint8_t { kBgNetPilotUnknown = 0, kBgNetPilotStandby = 1, kBgNetPilotAuto = 2 };
+struct BgNetPilot {
+  uint8_t mode;            // BgNetPilotMode, from the status bit field
+  uint8_t source;          // address of the pilot computer
+  uint16_t status;         // raw status bit field (ch 0xB5)
+  int16_t heading;         // degrees, -1 when unknown
+  int16_t locked_heading;  // degrees, -1 when unknown or in standby
+  uint32_t last_ms;        // millis() of the last status
+  bool engaging;           // auto being engaged (0x0400)
+  bool gps;                // GPS steering requested (0x0002)
+  uint16_t alarm;          // alarm code (ch 0x07), 0 = none
+  char alarm_text[9];      // last alarm word ("PILOT", "FAULT"...) trimmed, "" when none
+  bool adjusting;          // locked heading changed in the last seconds (0x0020)
+};
+// True while a pilot status was received in the last 5 s.
+bool BgNet_GetPilot(BgNetPilot *out);
+// Short French text of a pilot alarm code ("" when unknown).
+const char *BgNet_PilotAlarmText(uint16_t code);
+// Rudder angle (degrees, + starboard) from BGNET_RUDDER_CHANNEL; false when not received in the last 3 s.
+bool BgNet_Rudder(float *deg);
 
 // Names of the known commands and data channels ("" / "?" when unknown).
 const char *BgNet_CommandName(uint8_t command);

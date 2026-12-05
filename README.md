@@ -13,32 +13,38 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 ## Features
 
 - **Wind page**: 360° apparent wind dial with the apparent (A) and true (T) wind angle markers, apparent wind speed,
-  TWS, sea temperature, STW, SOG, depth, GNSS position, rudder angle.
+  TWS, sea temperature, STW, SOG, depth, GNSS position, rudder angle (from the pilot's rudder sensor on the B&G
+  Network, NMEA2000 PGN 127245 otherwise).
+- **Autopilot page** (display only): mode of the B&G pilot computer (standby / auto, engaging, course change, GPS),
+  alarm, heading, locked heading and off-course, BTW / XTE / DTW of the active route, rudder angle. The decoded
+  B&G Network channels are listed in `src/bgnet.h`.
 - **Tides**: next high and low waters and current height for Carteret, St Peter Port, St Helier and Alderney (Braye),
   computed on the ESP32 by harmonic synthesis (no network needed), with a time shift common to all the ports.
 - **Trip statistics**: a trip starts automatically when the boat moves 100 m away and ends after 5 minutes within a
   30 m circle; departure, duration, distance, average / max SOG and STW, average / max TWS. The last trip is kept in
   flash.
-- **Top bar**: page arrows, local time (France, CET / CEST) set from the GNSS time on the bus, NMEA2000 (N2) and
+- **Top bar**: page arrows, local time (France, CET / CEST) set from the bus (PGN 126992, 129029, 129033, or as a last resort
+  129793 from the AIS base stations; the source is shown on the NMEA2000 debug page), NMEA2000 (N2) and
   B&G Network (BG) link badges (green: receiving, grey: no traffic, blinking red: error), theme button.
 - **Themes**: dark, sun (light) and red night mode; backlight setting.
-- **Demo mode** (Settings): simulated data, to try the interface without a boat.
+- **Demo mode** (Settings, off at start-up): simulated data, to try the interface without a boat.
 - **Bus debug pages** (Settings → Diagnostic des bus):
   - **NMEA2000**: CAN controller state, this node's address, TEC / REC, frame, message, bus error and lost frame
     counters, the devices on the bus (address, model from the product information) and the PGNs received, with
     their counters;
   - **B&G Network**: baud rate, parity, stop bits and RX / TX polarity changed live (saved in flash), frame, byte
-    and error counters, and the lists of the source addresses, message types and data channels seen on the bus with
-    their counters.
+    and error counters, the decoded pilot state, and the lists of the source addresses, message types and data
+    channels seen on the bus with their counters and last values.
 - B&G Network frames can be printed on the serial console with millisecond timestamps (`BGNET_DEBUG_TRACES`).
 
-| Tides | Trip | Settings |
+| Autopilot | Tides | Trip |
 |---|---|---|
-| ![](docs/screenshots/tides.png) | ![](docs/screenshots/trip.png) | ![](docs/screenshots/settings.png) |
+| ![](docs/screenshots/pilot.png) | ![](docs/screenshots/tides.png) | ![](docs/screenshots/trip.png) |
 
-| NMEA2000 debug | B&G Network debug |
-|---|---|
-| ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
+| Settings | NMEA2000 debug | B&G Network debug |
+|---|---|---|
+| ![](docs/screenshots/settings.png) | ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
+
 
 The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, demo mode).
 

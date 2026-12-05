@@ -14,16 +14,27 @@ BgNetConfig BgNet_GetConfig() { return g_bg_cfg; }
 void BgNet_SetConfig(const BgNetConfig &c) { g_bg_cfg = c; }
 void BgNet_ResetStats() {}
 extern uint32_t g_host_ms;
-void BgNet_GetStats(BgNetStats *s) {  // plausible bus: wind, depth and speed sensors plus a display
+void BgNet_GetStats(BgNetStats *s) {  // the traces of the real bus: an ACP2 pilot computer (0x12) and a controller
   *s = {};
-  const uint32_t f = g_host_ms / 50;
-  s->frames_ok = f; s->bytes = f * 14; s->resync_bytes = 37; s->bad_checksum = 2; s->err_parity = 1;
-  const uint8_t src[] = {0x01, 0x05, 0x10, 0x16, 0x20};
-  for (uint8_t a : src) s->sources[s->source_count++] = {a, f / 5, g_host_ms - 120u * a};
-  const uint8_t cmd[] = {0x01, 0x0C, 0x68, 0x6A};
-  for (uint8_t c : cmd) s->commands[s->command_count++] = {c, c == 1 ? f * 3 / 4 : f / 12, g_host_ms};
-  const uint8_t ch[] = {0x41, 0x49, 0x4D, 0x51, 0x55, 0x59, 0xC1, 0xCD, 0xCF, 0xDC};
-  for (uint8_t c : ch) s->channels[s->channel_count++] = {c, f / 4, g_host_ms};
+  const uint32_t f = g_host_ms / 300;
+  s->frames_ok = f; s->bytes = f * 21; s->resync_bytes = 1446; s->err_parity = 348;
+  s->sources[s->source_count++] = {0x12, f, g_host_ms - 120};
+  s->commands[s->command_count++] = {0x01, f - 2, g_host_ms - 120};
+  s->commands[s->command_count++] = {0xFD, 2, g_host_ms - 41000, 0, 1, {0x08}};
+  const struct { uint8_t ch, fmt, len, d[6]; } rec[] = {
+      {0x07, 0x0F, 0, {}}, {0x0B, 0x01, 2, {0x00, 0x0A}},
+      {0x49, 0x08, 2, {0x00, 0x1B}}, {0x4A, 0x08, 2, {0x12, 0xD7}}, {0xA6, 0x08, 2, {0x00, 0x1B}},
+      {0xA7, 0x08, 2, {0x00, 0x1A}}, {0xB5, 0x08, 2, {0x15, 0x01}}};
+  for (const auto &r : rec) {
+    BgNetCounter &c = s->channels[s->channel_count++];
+    c = {r.ch, f / 3, g_host_ms - 200, r.fmt, r.len, {}};
+    memcpy(c.data, r.d, r.len);
+  }
+}
+bool BgNet_Rudder(float *) { return false; }
+bool BgNet_GetPilot(BgNetPilot *p) {
+  *p = {kBgNetPilotAuto, 0x12, 0x1101, 27, 27, g_host_ms, false, false, 0, ""};
+  return true;
 }
 #include "lvgl_arduino_lcd7b.h"
 HostSerial Serial;
@@ -32,6 +43,7 @@ uint32_t millis() { return g_host_ms; }
 extern "C" void lvgl_port_panel_restart(void) {}
 void N2kTime_Attach(tNMEA2000 &) {}
 bool N2kTime_IsSet() { return false; }
+uint32_t N2kTime_SourcePgn() { return 129033; }
 bool N2kTime_Local(struct tm *) { return false; }
 namespace N2K {
 float A_HDG = 0.2f, A_WIND = 0.2f;

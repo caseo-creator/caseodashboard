@@ -2,6 +2,8 @@
 
 #include "bgnet.h"
 
+#include <stdio.h>
+
 namespace {
 
 struct ChannelName {
@@ -10,7 +12,7 @@ struct ChannelName {
 };
 // Names cross-checked between the Oppedijk and Yachtd write-ups; others vary between sources.
 const ChannelName kChannels[] = {
-    {0x01, "Rudder"},     {0x1C, "AirTemp F"},  {0x1D, "AirTemp C"},  {0x1E, "SeaTemp C"},
+    {0x01, "Rudder"},     {0x07, "PilotAlarm"}, {0x0B, "Rudder?"},     {0x1C, "AirTemp F"},  {0x1D, "AirTemp C"},  {0x1E, "SeaTemp C"},
     {0x1F, "SeaTemp C?"}, {0x27, "OffCourse"},  {0x33, "Heel"},       {0x41, "BSP kn"},
     {0x42, "BSP raw"},    {0x44, "YawRate"},    {0x49, "Heading"},    {0x4A, "Hdg raw"},
     {0x4D, "AWS kn"},     {0x4E, "AWS raw"},    {0x4F, "AWS m/s"},    {0x50, "AWS NMEA"},
@@ -22,6 +24,7 @@ const ChannelName kChannels[] = {
     {0x87, "Baro"},       {0x8D, "Battery V"},  {0x9B, "Trim"},       {0x9C, "MastAngle"},
     {0xC1, "Depth m"},    {0xC2, "Depth ft"},   {0xC3, "Depth fm"},   {0xCD, "Log NM"},
     {0xCF, "Trip NM"},    {0xD3, "DR course"},  {0xDB, "LocalTime"},  {0xDC, "UTC"},
+    {0xA6, "Locked"},     {0xA7, "EngageHdg"},  {0xB5, "PilotStat"},
     {0xE8, "COG T"},      {0xE9, "COG M"},      {0xEA, "SOG"},        {0xED, "XTE"},
 };
 
@@ -47,8 +50,49 @@ const char *BgNet_CommandName(uint8_t cmd) {
     case 0xC9: return "light";
     case 0xCD: case 0xCE: return "damping";
     case 0xFC: return "chan assign";
-    case 0xFD: return "assign ack";
+    case 0xFD: return "ack";
     case 0xFF: return "FFD startup";
     default:   return "";
+  }
+}
+
+void BgNet_FormatValue(const BgNetCounter &c, char *out, size_t cap) {
+  const uint8_t *d = c.data;
+  static const uint16_t kDiv[4] = {1, 10, 100, 1000};
+  const uint16_t div = kDiv[(c.fmt >> 6) & 3];
+  const uint8_t type = c.fmt & 0x0F;
+  if (c.len >= 2 && (type == 0x1 || type == 0x8) && c.id != 0xB5) {
+    const int32_t v = type == 0x1 ? (int16_t)((d[0] << 8) | d[1]) : (uint16_t)((d[0] << 8) | d[1]);
+    if (div == 1) snprintf(out, cap, "%ld", (long)v);
+    else snprintf(out, cap, "%.*f", div == 10 ? 1 : div == 100 ? 2 : 3, (double)v / div);
+    return;
+  }
+  if (type == 0xF) {
+    snprintf(out, cap, "--");
+    return;
+  }
+  if (type == 0x7) {
+    size_t n = 0;
+    for (int i = 0; i < c.len && n + 1 < cap; i++) {
+      if (d[i] >= 0x21 && d[i] < 0x7F) out[n++] = (char)d[i];
+    }
+    out[n] = '\0';
+    return;
+  }
+  if (c.len >= 2 && type == 0x5) {
+    snprintf(out, cap, "%02u:%02u", d[0], d[1]);
+    return;
+  }
+  size_t n = 0;  // bit field or unknown format: hex
+  out[0] = '\0';
+  const int shown = c.len > 4 ? 3 : c.len;  // fits the debug list column
+  for (int i = 0; i < shown && n + 3 < cap; i++) n += snprintf(out + n, cap - n, "%02X", d[i]);
+  if (shown < c.len && n + 2 < cap) snprintf(out + n, cap - n, "..");
+}
+
+const char *BgNet_PilotAlarmText(uint16_t code) {
+  switch (code) {
+    case 6: return "Pas de NMEA";  // GPS steering without navigation data (seen on the controller as "no nmea")
+    default: return "";
   }
 }

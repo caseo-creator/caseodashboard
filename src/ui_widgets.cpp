@@ -21,7 +21,7 @@ extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_
 LV_FONT_DECLARE(ui_font_big90);  // Montserrat ExtraBold 90 (ui_font_big90.c)
 
 #ifndef UI_DEMO_DEFAULT
-#define UI_DEMO_DEFAULT 1  // start in demo mode (simulated values); tap "DEMO"/"N2K" in the top bar to switch
+#define UI_DEMO_DEFAULT 0  // 1: start in demo mode (simulated values); switched from the settings page
 #endif
 
 namespace ui {
@@ -57,7 +57,9 @@ void readN2k(Data &d) {
   d.depth = N2K::depth();
   d.depth_ok = N2K::hasFreshDepth() && isfinite(d.depth) && d.depth <= 100;
   d.hdg_ok = N2K::hasFreshHDG();       d.hdg = N2K::hdgMagSmoothed();
-  d.rudder_ok = N2K::hasFreshRudder(); d.rudder = N2K::rudderSmoothed();
+  if (BgNet_Rudder(&d.rudder)) d.rudder_ok = true;  // pilot rudder sensor on the B&G Network first
+  else { d.rudder_ok = N2K::hasFreshRudder(); d.rudder = N2K::rudderSmoothed(); }
+  d.pilot_ok = BgNet_GetPilot(&d.pilot);
   d.sea_temp_ok = N2kExtra_SeaTemp(&d.sea_temp);
   d.lat_ok = N2K::hasFreshLatitude();  d.lat = N2K::latitude();
   d.lon_ok = N2K::hasFreshLongitude(); d.lon = N2K::longitude();
@@ -120,6 +122,21 @@ void readDemo(Data &d) {
   d.etw_minutes = (int)(hours * 60) % 60;
   d.awa_ok = d.aws_ok = d.twa_ok = d.tws_ok = d.stw_ok = d.sog_ok = d.cog_ok = d.depth_ok = d.hdg_ok = true;
   d.rudder_ok = d.lat_ok = d.lon_ok = d.btw_ok = d.dtw_ok = d.xte_ok = d.etw_ok = true;
+  // Pilot in auto on the tack's heading (engaging for 4 s after each tack, the alarm 6 between 20 and 30 s).
+  const float t_tack = fmodf(t, 45.0f);
+  d.pilot_ok = true;
+  d.pilot = {};
+  d.pilot.mode = kBgNetPilotAuto;
+  d.pilot.source = 0x12;
+  d.pilot.engaging = t_tack < 4.0f;
+  d.pilot.status = d.pilot.engaging ? 0x1501 : 0x1101;
+  d.pilot.heading = (int16_t)lroundf(d.hdg) % 360;
+  d.pilot.locked_heading = port_tack ? 305 : 215;
+  d.pilot.last_ms = millis();
+  if (t_tack > 20.0f && t_tack < 30.0f) {
+    d.pilot.alarm = 6;
+    strcpy(d.pilot.alarm_text, ((int)t % 2) ? "PILOT" : "FAULT");
+  }
 }
 
 }  // namespace
@@ -645,7 +662,7 @@ void setMarker(Marker &m, bool visible, float screen_angle) {
 // ---------------------------------------------------------------------------------------------------------------
 namespace {
 
-enum Page { kWind, kTides, kTrip, kSettings, kPageCount };
+enum Page { kWind, kPilot, kTides, kTrip, kSettings, kPageCount };
 constexpr int kDebugPage = kPageCount;  // bus debug pages, tile (kSettings, 1): reached from the settings page only
 // The debug tile holds the NMEA2000 and the B&G Network pages, one of them hidden.
 lv_obj_t *g_debug_view[2] = {};
@@ -946,6 +963,7 @@ void refreshTimer(lv_timer_t *) {
   else readN2k(g_data);
   switch (g_page) {  // only the visible page is refreshed
     case kWind: windRefresh(); break;
+    case kPilot: pilotRefresh(); break;
     case kTrip: tripRefresh(); break;
     case kTides: tidesRefresh(); break;
     case kDebugPage:
@@ -1012,6 +1030,7 @@ void UiWidgets_Init() {
     lv_obj_remove_flag(tiles[i], LV_OBJ_FLAG_SCROLLABLE);
   }
   windBuild(tiles[kWind]);
+  pilotBuild(tiles[kPilot]);
   tidesBuild(tiles[kTides]);
   tripBuild(tiles[kTrip]);
   settingsBuild(tiles[kSettings]);

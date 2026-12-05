@@ -6,11 +6,12 @@
 
 #include <stdio.h>
 #include "n2k_stats.h"
+#include "n2k_time.h"
 
 namespace ui {
 namespace {
 
-lv_obj_t *s_state = nullptr, *s_address = nullptr, *s_errors = nullptr;
+lv_obj_t *s_state = nullptr, *s_address = nullptr, *s_errors = nullptr, *s_clock = nullptr;
 DebugCounter s_frames, s_messages, s_bus_errors, s_lost;
 DebugList s_devices, s_pgns;
 DebugRate s_frame_rate, s_msg_rate;
@@ -48,6 +49,7 @@ void n2kDebugBuild(lv_obj_t *tile) {
   s_address = debugInfo(left, "Adresse");
   lv_label_set_text(debugInfo(left, "Débit"), "250 kbit/s");
   s_errors = debugInfo(left, "TEC / REC");
+  s_clock = debugInfo(left, "Heure");
   lv_obj_t *buttons = debugButtons(left);
   lv_obj_set_size(makeButton(buttons, LV_SYMBOL_LEFT " Réglages", onBack, nullptr), LV_PCT(100), 54);
   lv_obj_set_size(makeButton(buttons, "RAZ", onReset, nullptr), LV_PCT(100), 54);
@@ -91,6 +93,10 @@ void n2kDebugRefresh() {
   setText(s_address, buf);
   snprintf(buf, sizeof(buf), "%lu / %lu", (unsigned long)st.tec, (unsigned long)st.rec);
   setText(s_errors, buf);
+  const uint32_t clock_pgn = N2kTime_SourcePgn();
+  if (clock_pgn == 0) snprintf(buf, sizeof(buf), "Aucune");
+  else snprintf(buf, sizeof(buf), "PGN %lu", (unsigned long)clock_pgn);
+  setText(s_clock, buf);
 
   snprintf(buf, sizeof(buf), "%lu", (unsigned long)st.frames);
   setText(s_frames.value, buf);

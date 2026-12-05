@@ -111,7 +111,9 @@ ValueCard w_tws, w_temp, w_stw, w_sog, w_depth, w_pos;
 lv_obj_t *w_rudder_bar = nullptr;
 lv_obj_t *w_rudder_value = nullptr;
 
-lv_obj_t *buildRudderCard(lv_obj_t *parent, lv_obj_t **bar, lv_obj_t **value) {
+}  // namespace
+
+lv_obj_t *makeRudderCard(lv_obj_t *parent, lv_obj_t **bar, lv_obj_t **value) {
   lv_obj_t *rc = makePanel(parent);
   lv_obj_t *t = lv_label_create(rc);
   lv_obj_add_style(t, &st_title, 0);
@@ -126,8 +128,6 @@ lv_obj_t *buildRudderCard(lv_obj_t *parent, lv_obj_t **bar, lv_obj_t **value) {
   lv_obj_align(*bar, LV_ALIGN_BOTTOM_MID, 0, 0);
   return rc;
 }
-
-}  // namespace
 
 void refreshRudder(lv_obj_t *bar, lv_obj_t *value) {
   char buf[24];
@@ -173,7 +173,7 @@ void windBuild(lv_obj_t *tile) {
   for (int i = 0; i < 6; i++) {
     lv_obj_set_grid_cell(cards[i]->card, LV_GRID_ALIGN_STRETCH, i % 2, 1, LV_GRID_ALIGN_STRETCH, i / 2, 1);
   }
-  lv_obj_t *rc = buildRudderCard(grid, &w_rudder_bar, &w_rudder_value);
+  lv_obj_t *rc = makeRudderCard(grid, &w_rudder_bar, &w_rudder_value);
   lv_obj_set_grid_cell(rc, LV_GRID_ALIGN_STRETCH, 0, 2, LV_GRID_ALIGN_STRETCH, 3, 1);
 }
 

@@ -67,47 +67,139 @@ size_t recordLength(uint8_t fmt) {
     case 0x4: return 6;
     case 0x5: return 4;   // timer mm:ss
     case 0x6: return 6;   // 4 segment characters
+    case 0x7: return 10;  // 8 ASCII characters (pilot alarm text, NUL padded)
     case 0xB: return 6;
+    case 0xF: return 2;   // no value (channel blanked)
     default:  return 0;
   }
 }
 
-// Adds one to the counter of `id` (inserted in id order; ignored when the table is full). Called under g_mux.
-void bump(BgNetCounter *table, int &count, int cap, uint8_t id, uint32_t now) {
+// Adds one to the counter of `id` (inserted in id order; nullptr when the table is full). Called under g_mux.
+BgNetCounter *bump(BgNetCounter *table, int &count, int cap, uint8_t id, uint32_t now) {
   int i = 0;
   while (i < count && table[i].id < id) i++;
   if (i == count || table[i].id != id) {
-    if (count == cap) return;
+    if (count == cap) return nullptr;
     memmove(table + i + 1, table + i, (count - i) * sizeof(table[0]));
-    table[i] = {id, 0, 0};
+    table[i] = {};
+    table[i].id = id;
     count++;
   }
   table[i].count++;
   table[i].last_ms = now;
+  return &table[i];
 }
 
-// Statistics of a valid frame: source address, command and, for the data frames, the channel of each record.
+void keep(BgNetCounter *c, uint8_t fmt, const uint8_t *d, size_t len) {
+  if (c == nullptr) return;
+  c->fmt = fmt;
+  c->len = (uint8_t)(len < sizeof(c->data) ? len : sizeof(c->data));
+  memcpy(c->data, d, c->len);
+}
+
+uint16_t u16(const uint8_t *d) { return (uint16_t)((d[0] << 8) | d[1]); }
+
+// Autopilot state (see bgnet.h), written under g_mux.
+const BgNetPilot kPilotReset = {kBgNetPilotUnknown, 0, 0, -1, -1, 0, false, false, 0, ""};
+float g_rudder = 0;
+uint32_t g_rudder_ms = 0;
+constexpr uint32_t kRudderTimeoutMs = 3000;
+BgNetPilot g_pilot = kPilotReset;
+constexpr uint32_t kPilotTimeoutMs = 5000;
+constexpr uint32_t kLockedTimeoutMs = 3000;  // the locked heading stops when the pilot leaves auto
+uint32_t g_locked_ms = 0;
+uint32_t g_alarm_text_ms = 0;
+constexpr uint32_t kAlarmTextTimeoutMs = 3000;  // the text is repeated every second while the alarm is not acknowledged
+
+void decodeRecord(uint8_t src, uint8_t ch, uint8_t fmt, const uint8_t *d, size_t len, uint32_t now) {
+  if (ch == 0x07) {  // pilot alarm: code (fmt 08 / 18), text (fmt 17, alternating words), blank (fmt 0F) when cleared
+    switch (fmt & 0x0F) {
+      case 0x8:
+        if (len >= 2) g_pilot.alarm = u16(d);
+        break;
+      case 0x7: {
+        size_t a = 0, b = len;  // trimmed copy
+        while (a < b && (d[a] == ' ' || d[a] == 0)) a++;
+        while (b > a && (d[b - 1] == ' ' || d[b - 1] == 0)) b--;
+        const size_t n = b - a < sizeof(g_pilot.alarm_text) - 1 ? b - a : sizeof(g_pilot.alarm_text) - 1;
+        memcpy(g_pilot.alarm_text, d + a, n);
+        g_pilot.alarm_text[n] = '\0';
+        g_alarm_text_ms = now;
+        break;
+      }
+      case 0xF:
+        g_pilot.alarm = 0;
+        g_pilot.alarm_text[0] = '\0';
+        break;
+      default:
+        break;
+    }
+    return;
+  }
+  if (ch == BGNET_RUDDER_CHANNEL && (fmt & 0x0F) == 0x01 && len >= 2) {
+    static const float kDiv[4] = {1, 10, 100, 1000};
+    g_rudder = BGNET_RUDDER_SIGN * (int16_t)u16(d) / kDiv[(fmt >> 6) & 3];
+    g_rudder_ms = now != 0 ? now : 1;
+    return;
+  }
+  if ((fmt & 0x0F) != 0x08 || len < 2) return;
+  const uint16_t v = u16(d);
+  switch (ch) {
+    case 0x49:
+      if (v < 360) g_pilot.heading = (int16_t)v;
+      break;
+    case 0xA6:
+      if (v < 360) {
+        g_pilot.locked_heading = (int16_t)v;
+        g_locked_ms = now;
+      }
+      break;
+    case 0xB5:
+      g_pilot.status = v;
+      g_pilot.source = src;
+      g_pilot.mode = (v & 0x0500) ? kBgNetPilotAuto : kBgNetPilotStandby;
+      g_pilot.engaging = (v & 0x0400) != 0;
+      g_pilot.gps = (v & 0x0002) != 0;
+      g_pilot.adjusting = (v & 0x0020) != 0;
+      g_pilot.last_ms = now;
+      break;
+    default:
+      break;
+  }
+}
+
+// Statistics of a valid frame: source address, command and, for the data frames, the channel of each record (with
+// its last value). A record of unknown layout is counted, then takes the rest of the frame.
 void countFrame(const uint8_t *f, size_t size) {
   const uint32_t now = millis();
+  const uint8_t *body = f + 5;
   portENTER_CRITICAL(&g_mux);
   bump(g_sources, g_source_count, kBgNetMaxSources, f[1], now);
-  bump(g_commands, g_command_count, kBgNetMaxCommands, f[3], now);
+  keep(bump(g_commands, g_command_count, kBgNetMaxCommands, f[3], now), 0, body, size);
   if (f[3] == 0x01) {
-    const uint8_t *body = f + 5;
     size_t i = 0;
     while (i + 2 <= size) {
-      const size_t rec = recordLength(body[i + 1]);
-      if (rec == 0 || i + rec > size) break;
-      bump(g_channels, g_channel_count, kBgNetMaxChannels, body[i], now);
+      size_t rec = recordLength(body[i + 1]);
+      const bool known = rec != 0 && i + rec <= size;
+      if (!known) rec = size - i;
+      keep(bump(g_channels, g_channel_count, kBgNetMaxChannels, body[i], now), body[i + 1], body + i + 2, rec - 2);
+      if (known) decodeRecord(f[1], body[i], body[i + 1], body + i + 2, rec - 2, now);
       i += rec;
     }
   }
+  if (g_pilot.locked_heading >= 0 &&
+      (now - g_locked_ms > kLockedTimeoutMs || g_pilot.mode == kBgNetPilotStandby)) {
+    g_pilot.locked_heading = -1;  // the standby status can come after the last A6 of the auto period
+  }
+  if (g_pilot.alarm_text[0] != '\0' && now - g_alarm_text_ms > kAlarmTextTimeoutMs) g_pilot.alarm_text[0] = '\0';
   portEXIT_CRITICAL(&g_mux);
 }
 
 void resetStats() {
   portENTER_CRITICAL(&g_mux);
   g_source_count = g_command_count = g_channel_count = 0;
+  g_pilot = kPilotReset;
+  g_rudder_ms = 0;
   g_bytes = g_frames_ok = g_frames_seeded = g_bad_body = g_resync_bytes = 0;
   g_err_parity = g_err_frame = g_err_overflow = g_err_break = 0;
   portEXIT_CRITICAL(&g_mux);
@@ -215,17 +307,33 @@ void printRecords(const uint8_t *body, size_t size) {
     n += snprintf(line, sizeof(line), "      ch %02X %-11s fmt %02X:", ch, BgNet_ChannelName(ch), fmt);
     switch (fmt & 0x0F) {
       case 0x1: {  // signed 16-bit
-        const int16_t v = (int16_t)((d[0] << 8) | d[1]);
-        n += snprintf(line + n, sizeof(line) - n, " %.3g", (double)v / div);
+        const int16_t v = (int16_t)u16(d);
+        n += snprintf(line + n, sizeof(line) - n, " %g (%04X)", (double)v / div, (unsigned)u16(d));
         break;
       }
       case 0x8: {  // unsigned 16-bit
-        const uint16_t v = (uint16_t)((d[0] << 8) | d[1]);
-        n += snprintf(line + n, sizeof(line) - n, " %.3g", (double)v / div);
+        const uint16_t v = u16(d);
+        n += snprintf(line + n, sizeof(line) - n, " %g (%04X)", (double)v / div, (unsigned)v);
+        if (ch == 0xB5) {
+          n += snprintf(line + n, sizeof(line) - n, " %s%s%s%s", (v & 0x0500) ? "AUTO" : "STANDBY",
+                        (v & 0x0400) ? " engaging" : "", (v & 0x0020) ? " course-changed" : "",
+                        (v & 0x0002) ? " GPS" : "");
+        }
         break;
       }
       case 0x5:  // timer
         n += snprintf(line + n, sizeof(line) - n, " timer %02u:%02u", d[0], d[1]);
+        break;
+      case 0x7: {  // text
+        n += snprintf(line + n, sizeof(line) - n, " \"");
+        for (size_t k = 0; k < rec - 2 && n + 3 < sizeof(line); k++) {
+          line[n++] = d[k] >= 0x20 && d[k] < 0x7F ? (char)d[k] : '.';
+        }
+        n += snprintf(line + n, sizeof(line) - n, "\"");
+        break;
+      }
+      case 0xF:
+        n += snprintf(line + n, sizeof(line) - n, " (blank)");
         break;
       default:
         n += snprintf(line + n, sizeof(line) - n, " raw");
@@ -436,6 +544,23 @@ void BgNet_SetConfig(const BgNetConfig &config) {
 }
 
 void BgNet_ResetStats() { g_reset_pending = true; }
+
+bool BgNet_Rudder(float *deg) {
+  portENTER_CRITICAL(&g_mux);
+  const float r = g_rudder;
+  const uint32_t ms = g_rudder_ms;
+  portEXIT_CRITICAL(&g_mux);
+  if (ms == 0 || millis() - ms > kRudderTimeoutMs) return false;
+  *deg = r;
+  return true;
+}
+
+bool BgNet_GetPilot(BgNetPilot *out) {
+  portENTER_CRITICAL(&g_mux);
+  *out = g_pilot;
+  portEXIT_CRITICAL(&g_mux);
+  return out->last_ms != 0 && millis() - out->last_ms < kPilotTimeoutMs;
+}
 
 void BgNet_GetStats(BgNetStats *out) {
   portENTER_CRITICAL(&g_mux);

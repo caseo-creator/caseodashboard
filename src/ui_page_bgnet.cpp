@@ -1,6 +1,6 @@
 // B&G Network debug page, opened from the settings page: line settings (baud rate, parity, stop bits, RX / TX
-// polarity; applied at once and saved), frame and error counters, and the lists of the source addresses, message
-// types (command byte) and data channels seen on the bus, with their counters.
+// polarity; applied at once and saved), frame and error counters, the decoded autopilot state, and the lists of the
+// source addresses, message types (command byte) and data channels (with their last value) seen on the bus.
 
 #include "ui_internal.h"
 
@@ -16,7 +16,7 @@ constexpr int kBaudCount = sizeof(kBauds) / sizeof(kBauds[0]);
 const char *const kBaudOptions = "4800\n9600\n11000\n19200\n28800\n38400\n57600\n115200";
 
 lv_obj_t *s_baud = nullptr, *s_parity = nullptr, *s_stop = nullptr, *s_rx = nullptr, *s_tx = nullptr;
-DebugCounter s_frames, s_bytes, s_checksum, s_uart;
+DebugCounter s_frames, s_pilot, s_checksum, s_uart;
 DebugList s_sources, s_types, s_channels;
 DebugRate s_frame_rate, s_byte_rate;
 uint32_t s_last_refresh_ms = 0;
@@ -83,22 +83,33 @@ void bgnetBuild(lv_obj_t *tile) {
 
   lv_obj_t *right = debugRight(tile);
   s_frames = debugCounter(right, "Trames");
-  s_bytes = debugCounter(right, "Octets");
+  s_pilot = debugCounter(right, "Pilote");
   s_checksum = debugCounter(right, "Err. somme");
   s_uart = debugCounter(right, "Err. UART");
   {
-    const char *h[] = {"Adr", "Trames", "Vu"};
-    const int32_t w[] = {40, 70, 62};
+    const char *h[] = {"Adr", "Nb", "Vu"};
+    const int32_t w[] = {28, 56, 50};
     const bool r[] = {false, true, true};
     s_sources = debugList(right, "Émetteurs", 3, h, w, r);
   }
   {
     const char *h[] = {"Cmd", "Nom", "Nb"};
-    const int32_t w[] = {40, 86, 46};
+    const int32_t w[] = {36, 48, 36};
     const bool r[] = {false, false, true};
     s_types = debugList(right, "Types", 3, h, w, r);
-    h[0] = "Ch";
-    s_channels = debugList(right, "Canaux", 3, h, w, r);
+  }
+  {
+    const char *h[] = {"Ch", "Nom", "Valeur", "Nb"};
+    const int32_t w[] = {26, 80, 78, 44};
+    const bool r[] = {false, false, true, true};
+    s_channels = debugList(right, "Canaux", 4, h, w, r);
+  }
+  const int32_t panel_w[] = {184, 156, 286};  // 626 px: the channel list is wider (values)
+  const DebugList *lists[] = {&s_sources, &s_types, &s_channels};
+  for (int i = 0; i < 3; i++) {
+    lv_obj_t *panel = lv_obj_get_parent(lists[i]->box);
+    lv_obj_set_flex_grow(panel, 0);
+    lv_obj_set_width(panel, panel_w[i]);
   }
   loadConfig();
 }
@@ -117,16 +128,32 @@ void bgnetRefresh() {
   BgNet_GetStats(&st);
   s_frame_rate.update(now, st.frames_ok);
   s_byte_rate.update(now, st.bytes);
+  BgNetPilot pilot;
+  const bool pilot_ok = BgNet_GetPilot(&pilot);
 
   char buf[48];
   snprintf(buf, sizeof(buf), "%lu", (unsigned long)st.frames_ok);
   setText(s_frames.value, buf);
-  snprintf(buf, sizeof(buf), "%.1f /s", s_frame_rate.rate);
+  snprintf(buf, sizeof(buf), "%.1f /s  %.0f o/s", s_frame_rate.rate, s_byte_rate.rate);
   setText(s_frames.detail, buf);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)st.bytes);
-  setText(s_bytes.value, buf);
-  snprintf(buf, sizeof(buf), "%.0f /s", s_byte_rate.rate);
-  setText(s_bytes.detail, buf);
+  if (!pilot_ok) {
+    setText(s_pilot.value, "---");
+    setText(s_pilot.detail, "");
+  } else {
+    snprintf(buf, sizeof(buf), "%s%s", pilot.mode == kBgNetPilotAuto ? "AUTO" : "STBY", pilot.engaging ? ".." : "");
+    setText(s_pilot.value, buf);
+    size_t n = 0;
+    if (pilot.alarm != 0) {
+      n += snprintf(buf + n, sizeof(buf) - n, "ALARME %u %s", pilot.alarm, pilot.alarm_text);
+    } else {
+      if (pilot.heading >= 0) n += snprintf(buf + n, sizeof(buf) - n, "HDG %d°  ", pilot.heading);
+      if (pilot.locked_heading >= 0) n += snprintf(buf + n, sizeof(buf) - n, "cap %d°  ", pilot.locked_heading);
+      snprintf(buf + n, sizeof(buf) - n, "%04X", pilot.status);
+    }
+    setText(s_pilot.detail, buf);
+    if (pilot.alarm != 0) lv_obj_set_style_text_color(s_pilot.detail, lv_color_hex(palette().port), 0);
+    else lv_obj_remove_local_style_prop(s_pilot.detail, LV_STYLE_TEXT_COLOR, 0);
+  }
   snprintf(buf, sizeof(buf), "%lu", (unsigned long)st.bad_checksum);
   setText(s_checksum.value, buf);
   snprintf(buf, sizeof(buf), "resync %lu", (unsigned long)st.resync_bytes);
@@ -137,8 +164,8 @@ void bgnetRefresh() {
            (unsigned long)st.err_overflow, (unsigned long)st.err_break);
   setText(s_uart.detail, buf);
 
-  char c0[8], c1[24], c2[16];
-  const char *cells[] = {c0, c1, c2};
+  char c0[8], c1[24], c2[16], c3[16];
+  const char *cells[] = {c0, c1, c2, c3};
   for (int i = 0; i < st.source_count; i++) {
     const BgNetCounter &c = st.sources[i];
     snprintf(c0, sizeof(c0), "%02X", c.id);
@@ -147,19 +174,24 @@ void bgnetRefresh() {
     debugListRow(s_sources, i, cells);
   }
   debugListEnd(s_sources, st.source_count);
-  for (int k = 0; k < 2; k++) {
-    DebugList &L = k == 0 ? s_types : s_channels;
-    const BgNetCounter *items = k == 0 ? st.commands : st.channels;
-    const int n = k == 0 ? st.command_count : st.channel_count;
-    for (int i = 0; i < n; i++) {
-      const char *name = k == 0 ? BgNet_CommandName(items[i].id) : BgNet_ChannelName(items[i].id);
-      snprintf(c0, sizeof(c0), "%02X", items[i].id);
-      snprintf(c1, sizeof(c1), "%s", name[0] != '\0' ? name : "?");
-      snprintf(c2, sizeof(c2), "%lu", (unsigned long)items[i].count);
-      debugListRow(L, i, cells);
-    }
-    debugListEnd(L, n);
+  for (int i = 0; i < st.command_count; i++) {
+    const BgNetCounter &c = st.commands[i];
+    const char *name = BgNet_CommandName(c.id);
+    snprintf(c0, sizeof(c0), "%02X", c.id);
+    snprintf(c1, sizeof(c1), "%s", name[0] != '\0' ? name : "?");
+    snprintf(c2, sizeof(c2), "%lu", (unsigned long)c.count);
+    debugListRow(s_types, i, cells);
   }
+  debugListEnd(s_types, st.command_count);
+  for (int i = 0; i < st.channel_count; i++) {
+    const BgNetCounter &c = st.channels[i];
+    snprintf(c0, sizeof(c0), "%02X", c.id);
+    snprintf(c1, sizeof(c1), "%s", BgNet_ChannelName(c.id));
+    BgNet_FormatValue(c, c2, sizeof(c2));
+    snprintf(c3, sizeof(c3), "%lu", (unsigned long)c.count);
+    debugListRow(s_channels, i, cells);
+  }
+  debugListEnd(s_channels, st.channel_count);
 }
 
 }  // namespace ui
