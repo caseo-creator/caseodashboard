@@ -55,6 +55,41 @@ uint32_t g_last_report_ms = 0;
 uint32_t g_last_bytes = 0;
 uint32_t g_last_frames = 0;
 
+// Raw history of the last received bytes, printed around each pilot acknowledgement (cmd 0xFD): the command that
+// caused it was sent by another unit just before, and is not decoded (parity errors), so it is shown raw.
+struct RawByte {
+  uint8_t b;
+  bool parity;  // a parity error was reported while this byte was read (approximate)
+  uint32_t ms;
+};
+constexpr size_t kRawRing = 96;
+RawByte g_raw[kRawRing];
+size_t g_raw_count = 0;  // total bytes pushed
+uint32_t g_raw_parity_seen = 0;
+constexpr uint32_t kCmdWindowMs = 400;  // bytes shown before the acknowledgement
+
+void rawPush(uint8_t b, uint32_t ms) {
+  const uint32_t parity = g_err_parity;
+  g_raw[g_raw_count % kRawRing] = {b, parity != g_raw_parity_seen, ms};
+  g_raw_parity_seen = parity;
+  g_raw_count++;
+}
+
+// "[BG CMD] before ack 0E (to 51): 51 12 03 ..." with "!" after the bytes read with a parity error.
+void printCommandContext(const uint8_t *f, uint32_t start_ms) {
+  if (!g_traces) return;
+  char line[600];
+  size_t n = snprintf(line, sizeof(line), "[BG CMD] raw bytes in the %lu ms before ack %02X (pilot %02X -> %02X):",
+                      (unsigned long)kCmdWindowMs, f[5], f[1], f[0]);
+  const size_t first = g_raw_count > kRawRing ? g_raw_count - kRawRing : 0;
+  for (size_t i = first; i < g_raw_count && n + 6 < sizeof(line); i++) {
+    const RawByte &r = g_raw[i % kRawRing];
+    if (start_ms - r.ms > kCmdWindowMs) continue;
+    n += snprintf(line + n, sizeof(line) - n, " %02X%s", r.b, r.parity ? "!" : "");
+  }
+  Serial.println(line);
+}
+
 // Raw sample of the bytes received since the last report (shown while no frame is recognised).
 uint8_t g_sample[24];
 size_t g_sample_len = 0;
@@ -98,6 +133,8 @@ void keep(BgNetCounter *c, uint8_t fmt, const uint8_t *d, size_t len) {
 }
 
 uint16_t u16(const uint8_t *d) { return (uint16_t)((d[0] << 8) | d[1]); }
+// Format x8: 7-bit display segment code (unit sign, e.g. 0x66 = "°M") then a 9-bit unsigned value (pyfastnet).
+uint16_t value9(const uint8_t *d) { return (uint16_t)(((d[0] & 1) << 8) | d[1]); }
 
 // Autopilot state (see bgnet.h), written under g_mux.
 const BgNetPilot kPilotReset = {kBgNetPilotUnknown, 0, 0, -1, -1, 0, false, false, 0, ""};
@@ -143,7 +180,7 @@ void decodeRecord(uint8_t src, uint8_t ch, uint8_t fmt, const uint8_t *d, size_t
     return;
   }
   if ((fmt & 0x0F) != 0x08 || len < 2) return;
-  const uint16_t v = u16(d);
+  const uint16_t v = ch == 0xB5 ? u16(d) : value9(d);  // the pilot status uses the 16 bits as flags
   switch (ch) {
     case 0x49:
       if (v < 360) g_pilot.heading = (int16_t)v;
@@ -311,11 +348,12 @@ void printRecords(const uint8_t *body, size_t size) {
         n += snprintf(line + n, sizeof(line) - n, " %g (%04X)", (double)v / div, (unsigned)u16(d));
         break;
       }
-      case 0x8: {  // unsigned 16-bit
+      case 0x8: {  // segment code + unsigned 9-bit (the pilot status: 16 flag bits)
         const uint16_t v = u16(d);
-        n += snprintf(line + n, sizeof(line) - n, " %g (%04X)", (double)v / div, (unsigned)v);
+        if (ch == 0xB5) n += snprintf(line + n, sizeof(line) - n, " %04X", (unsigned)v);
+        else n += snprintf(line + n, sizeof(line) - n, " %g (seg %02X, %04X)", (double)value9(d) / div, d[0] >> 1, v);
         if (ch == 0xB5) {
-          static const char *const kSteer[] = {"?", "COMP", "?", "NAV", "VANE"};
+          static const char *const kSteer[] = {"?", "COMP", "POWER", "NAV", "VANE"};
           n += snprintf(line + n, sizeof(line) - n, " %s %s%s%s", (v & 0x0500) ? "AUTO" : "STANDBY",
                         (v & 0x0F) <= 4 ? kSteer[v & 0x0F] : "?", (v & 0x0400) ? " engaging" : "",
                         (v & 0x0020) ? " course-changed" : "");
@@ -401,6 +439,7 @@ void parse() {
       if (seeded) g_frames_seeded++;
       countFrame(g_buf, size);
       printFrame(g_buf, size, seeded, g_ms[total - 1], g_us[total - 1]);
+      if (g_buf[3] == 0xFD) printCommandContext(g_buf, g_ms[0]);
       drop(total);
     } else {
       g_bad_body++;
@@ -508,6 +547,7 @@ void BgNet_Loop() {
     if (c < 0) break;
     g_bytes++;
     if (g_sample_len < sizeof(g_sample)) g_sample[g_sample_len++] = (uint8_t)c;
+    rawPush((uint8_t)c, ms);
 #if BGNET_PRINT_RAW
     if (allowPrint()) Serial.printf("[BG RAW] %02X\n", c);
 #endif
@@ -545,6 +585,10 @@ void BgNet_SetConfig(const BgNetConfig &config) {
 }
 
 void BgNet_ResetStats() { g_reset_pending = true; }
+
+bool BgNet_PilotCommandsAvailable() { return false; }
+
+bool BgNet_SendPilotCommand(BgNetPilotCommand) { return false; }  // frame format not known yet
 
 bool BgNet_Rudder(float *deg) {
   portENTER_CRITICAL(&g_mux);

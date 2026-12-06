@@ -32,6 +32,8 @@ void BgNet_GetStats(BgNetStats *s) {  // the traces of the real bus: an ACP2 pil
   }
 }
 bool BgNet_Rudder(float *) { return false; }
+bool BgNet_PilotCommandsAvailable() { return false; }
+bool BgNet_SendPilotCommand(BgNetPilotCommand) { return false; }
 bool BgNet_GetPilot(BgNetPilot *p) {
   *p = {kBgNetPilotAuto, 0x12, 0x1101, 27, 27, g_host_ms, false, false, 0, ""};
   return true;

@@ -15,8 +15,10 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 - **Wind page**: 360° apparent wind dial with the apparent (A) and true (T) wind angle markers, apparent wind speed,
   TWS, sea temperature, STW, SOG, depth, GNSS position, rudder angle (from the pilot's rudder sensor on the B&G
   Network, NMEA2000 PGN 127245 otherwise).
-- **Autopilot page** (display only): mode of the B&G pilot computer (standby / auto, engaging, course change, GPS),
-  alarm, heading, locked heading and off-course, BTW / XTE / DTW of the active route, rudder angle. The decoded
+- **Autopilot page**: mode of the B&G pilot computer (standby / auto, compass / vane / nav, engaging, course change),
+  alarm, heading, locked heading and off-course, BTW / XTE / DTW of the active route, rudder angle. The controls
+  (standby, auto, -10 -1 +1 +10, steering mode) are shown but disabled: the command frames are not decoded yet
+  (the `[BG CMD]` serial traces show the raw bytes received before each acknowledgement of the pilot). The decoded
   B&G Network channels are listed in `src/bgnet.h`.
 - **Tides**: next high and low waters and current height for Carteret, St Peter Port, St Helier and Alderney (Braye),
   computed on the ESP32 by harmonic synthesis (no network needed), with a time shift common to all the ports.

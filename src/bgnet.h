@@ -110,7 +110,11 @@ void BgNet_ResetStats();
 void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 
 // ---------------------------------------------------------------------------------------------------------------
-// Autopilot (pilot computer data, decoded from the traces of an ACP2, source 0x12)
+// Autopilot (pilot computer data, decoded from the traces of an ACP2, source 0x12 = "ACP gyro" address, the controller
+// 0x51 being in the pilot display range 0x50-0x5F). Cross-checked with github.com/ghotihook/pyfastnet (fastnet.json:
+// 0x0B rudder angle, 0xA6 autopilot compass target, 0xAF autopilot off course, 0xB5 autopilot mode) and
+// github.com/timmathews/bg-fastnet-driver (addresses, command codes: 0xFD = acknowledgement with a sequence byte).
+// None of them documents the pilot command frames.
 //   ch 0x49 fmt 08: heading (degrees), sent all the time
 //   ch 0xA6 fmt 08: locked heading (degrees), sent while in auto (and once when going back to standby); follows the
 //                   +1 / -1 course changes at once
@@ -118,7 +122,9 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 //   ch 0xB5 fmt 08: status. Seen: 1001 standby, 1501 for ~4 s while auto engages, 1101 and 1901 auto, 1921 for
 //                   ~4 s after a course change, 1103 when nav steering is engaged, 1004 / 1003 in standby after
 //                   choosing the vane / nav mode on the controller.
-//                   Low nibble = steering mode: 1 compass ("COMP"), 3 navigation ("NAV"), 4 wind vane ("VANE").
+//                   Low nibble = steering mode: 1 compass ("COMP"), 2 power steer, 3 navigation ("NAV"), 4 wind vane
+//                   ("VANE"). pyfastnet documents the same modes (0x13 for NAV) and high bytes 0x50 standby / 0x51
+//                   engaged / 0x59 compass steering for other pilots.
 //                   0x0100 = auto, 0x0400 = auto engaging, 0x0020 = course just changed, 0x0800 = not known yet
 //   (ch 0xA6 and 0xA7 are sent as 0 when the steering mode is changed in standby)
 //   ch 0x07: pilot alarm. fmt 0F (blank) = none; fmt 08 / 18 = alarm code (3: rudder drive fault, "RUD DRV" on the
@@ -126,11 +132,12 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 //            error, "NET ERR" on the B&G display); fmt 17 = 8 character text, alternating
 //            " PILOT " / " FAULT " every second until the alarm is acknowledged
 //   ch 0x0B fmt 01: signed, 10..11 at rest: taken as the rudder angle (degrees, to be confirmed by moving the rudder)
-//   ch 0xBA, 0x76, 0xAF: always blank (fmt 0F) so far
+//   ch 0xAF: autopilot off course (pyfastnet), blank so far; ch 0xBA, 0x76: unknown, always blank (fmt 0F) so far
 //   cmd 0xFD from the pilot to the controller (0x51) after each of its commands: one byte, most likely a sequence
 //            number (0E then 0F for two successive +1 / -1 presses; 08, 09, 0C, 0D, 0B, 0E seen otherwise)
-// Format byte: low nibble = layout (1 / 8: 16-bit signed / unsigned, 7: 8 characters, F: no value), bits 7-6 =
-// divisor (1, 10, 100, 1000).
+// Format byte: bits 7-6 = divisor (1, 10, 100, 1000), bits 5-4 = display width, low nibble = layout: 1 signed
+// 16-bit, 8 = 7-bit segment code + 9-bit unsigned value. Seen here only (not in the sources): 7 with 8 characters
+// of text (the sources give x7 4 bytes), F = no value (2-byte record).
 // ---------------------------------------------------------------------------------------------------------------
 #ifndef BGNET_RUDDER_CHANNEL
 #define BGNET_RUDDER_CHANNEL 0x0B
@@ -138,7 +145,7 @@ void BgNet_FormatValue(const BgNetCounter &channel, char *out, size_t cap);
 #ifndef BGNET_RUDDER_SIGN
 #define BGNET_RUDDER_SIGN 1  // -1 if the angle comes out on the wrong side (+ = starboard on the display)
 #endif
-enum BgNetSteerMode : uint8_t { kBgNetSteerCompass = 1, kBgNetSteerNav = 3, kBgNetSteerVane = 4 };
+enum BgNetSteerMode : uint8_t { kBgNetSteerCompass = 1, kBgNetSteerPower = 2, kBgNetSteerNav = 3, kBgNetSteerVane = 4 };
 enum BgNetPilotMode : uint8_t { kBgNetPilotUnknown = 0, kBgNetPilotStandby = 1, kBgNetPilotAuto = 2 };
 struct BgNetPilot {
   uint8_t mode;            // BgNetPilotMode, from the status bit field
@@ -155,6 +162,18 @@ struct BgNetPilot {
 };
 // True while a pilot status was received in the last 5 s.
 bool BgNet_GetPilot(BgNetPilot *out);
+// Pilot commands (autopilot page). The frames the controller sends to the pilot are not decoded yet (they arrive with
+// parity errors, see the "[BG CMD]" traces), so nothing is sent: BgNet_PilotCommandsAvailable() returns false and the
+// buttons stay disabled.
+enum BgNetPilotCommand : uint8_t {
+  kBgNetCmdStandby, kBgNetCmdAuto,
+  kBgNetCmdPort10, kBgNetCmdPort1, kBgNetCmdStbd1, kBgNetCmdStbd10,
+  kBgNetCmdCompass, kBgNetCmdVane, kBgNetCmdNav,
+  kBgNetCmdCount
+};
+bool BgNet_PilotCommandsAvailable();
+bool BgNet_SendPilotCommand(BgNetPilotCommand command);  // false: not sent
+
 // Short French name of a steering mode ("Compas", "Nav", "Vent"; "Mode n" when unknown).
 const char *BgNet_SteerModeName(uint8_t steer);
 // Short French text of a pilot alarm code ("" when unknown).

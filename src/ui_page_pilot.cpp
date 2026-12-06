@@ -1,5 +1,6 @@
 // Autopilot page: pilot mode and alarm, heading, locked heading and off-course from the B&G Network pilot computer,
-// route data (BTW, XTE, DTW) from the NMEA2000 bus, rudder angle. Display only: nothing is sent to the pilot yet.
+// route data (BTW, XTE, DTW) from the NMEA2000 bus, pilot controls (standby / auto, -10 -1 +1 +10, steering mode),
+// rudder angle. The controls stay disabled while BgNet_PilotCommandsAvailable() is false.
 
 #include "ui_internal.h"
 
@@ -14,6 +15,47 @@ namespace {
 lv_obj_t *s_mode = nullptr, *s_info = nullptr, *s_alarm = nullptr;
 ValueCard s_hdg, s_locked, s_off, s_btw, s_xte, s_dtw;
 lv_obj_t *s_rudder_bar = nullptr, *s_rudder_value = nullptr;
+lv_obj_t *s_cmd[kBgNetCmdCount] = {};
+
+void onCommand(lv_event_t *e) {
+  beep();
+  BgNet_SendPilotCommand((BgNetPilotCommand)(intptr_t)lv_event_get_user_data(e));
+}
+
+// Buttons in screen order; -10 / -1 in the port colour, +1 / +10 in the starboard colour.
+struct CommandButton {
+  BgNetPilotCommand cmd;
+  const char *text;
+  lv_style_t *style;
+};
+const CommandButton kButtons[] = {
+    {kBgNetCmdPort10, "-10", &st_btn_port}, {kBgNetCmdPort1, "-1", &st_btn_port},
+    {kBgNetCmdStandby, "VEILLE", nullptr},  {kBgNetCmdAuto, "AUTO", nullptr},
+    {kBgNetCmdStbd1, "+1", &st_btn_stbd},   {kBgNetCmdStbd10, "+10", &st_btn_stbd},
+    {kBgNetCmdCompass, "COMP", nullptr},    {kBgNetCmdVane, "VENT", nullptr},
+    {kBgNetCmdNav, "NAV", nullptr},
+};
+
+void refreshCommands(const Data &d) {
+  const bool enabled = d.pilot_ok && BgNet_PilotCommandsAvailable();
+  const BgNetPilot &p = d.pilot;
+  for (const CommandButton &b : kButtons) {
+    lv_obj_t *o = s_cmd[b.cmd];
+    lv_obj_set_state(o, LV_STATE_DISABLED, !enabled);
+    bool checked = false;
+    if (d.pilot_ok) {
+      switch (b.cmd) {
+        case kBgNetCmdStandby: checked = p.mode == kBgNetPilotStandby; break;
+        case kBgNetCmdAuto: checked = p.mode == kBgNetPilotAuto; break;
+        case kBgNetCmdCompass: checked = p.steer == kBgNetSteerCompass; break;
+        case kBgNetCmdVane: checked = p.steer == kBgNetSteerVane; break;
+        case kBgNetCmdNav: checked = p.steer == kBgNetSteerNav; break;
+        default: break;
+      }
+    }
+    lv_obj_set_state(o, LV_STATE_CHECKED, checked);
+  }
+}
 
 void showDegrees(const ValueCard &c, bool ok, float deg) {
   char buf[16];
@@ -48,7 +90,7 @@ void pilotBuild(lv_obj_t *tile) {
   lv_obj_center(g);
   lv_obj_remove_flag(g, LV_OBJ_FLAG_SCROLLABLE);
   static const int32_t cols[] = {LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_FR(1), LV_GRID_TEMPLATE_LAST};
-  static const int32_t rows[] = {96, LV_GRID_FR(1), LV_GRID_FR(1), 100, LV_GRID_TEMPLATE_LAST};
+  static const int32_t rows[] = {80, LV_GRID_FR(1), LV_GRID_FR(1), 76, 84, LV_GRID_TEMPLATE_LAST};
   lv_obj_set_grid_dsc_array(g, cols, rows);
   lv_obj_set_style_pad_column(g, 12, 0);
   lv_obj_set_style_pad_row(g, 12, 0);
@@ -83,8 +125,23 @@ void pilotBuild(lv_obj_t *tile) {
   for (int i = 0; i < 6; i++) {
     lv_obj_set_grid_cell(cards[i]->card, LV_GRID_ALIGN_STRETCH, i % 3, 1, LV_GRID_ALIGN_STRETCH, 1 + i / 3, 1);
   }
+  lv_obj_t *ctl = lv_obj_create(g);
+  lv_obj_remove_style_all(ctl);
+  lv_obj_set_grid_cell(ctl, LV_GRID_ALIGN_STRETCH, 0, 3, LV_GRID_ALIGN_STRETCH, 3, 1);
+  lv_obj_remove_flag(ctl, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_flow(ctl, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(ctl, 8, 0);
+  for (size_t i = 0; i < sizeof(kButtons) / sizeof(kButtons[0]); i++) {
+    const CommandButton &b = kButtons[i];
+    lv_obj_t *o = makeButton(ctl, b.text, onCommand, (void *)(intptr_t)b.cmd);
+    if (b.style != nullptr) lv_obj_add_style(o, b.style, 0);
+    lv_obj_set_size(o, 10, LV_PCT(100));  // equal widths: all from flex_grow
+    lv_obj_set_flex_grow(o, 1);
+    lv_obj_set_style_pad_hor(o, 2, 0);
+    s_cmd[b.cmd] = o;
+  }
   lv_obj_t *rc = makeRudderCard(g, &s_rudder_bar, &s_rudder_value);
-  lv_obj_set_grid_cell(rc, LV_GRID_ALIGN_STRETCH, 0, 3, LV_GRID_ALIGN_STRETCH, 3, 1);
+  lv_obj_set_grid_cell(rc, LV_GRID_ALIGN_STRETCH, 0, 3, LV_GRID_ALIGN_STRETCH, 4, 1);
 }
 
 void pilotRefresh() {
@@ -103,8 +160,9 @@ void pilotRefresh() {
     const bool autopilot = p.mode == kBgNetPilotAuto;
     setText(s_mode, autopilot ? "AUTO" : "VEILLE");
     lv_obj_set_style_text_color(s_mode, lv_color_hex(autopilot ? pal.awa : pal.text), 0);
-    snprintf(buf, sizeof(buf), "%s  %s%sÉtat %04X", BgNet_SteerModeName(p.steer),
-             p.engaging ? "Engagement…  " : "", p.adjusting ? "Cap modifié  " : "", p.status);
+    snprintf(buf, sizeof(buf), "%s  %s%sÉtat %04X%s", BgNet_SteerModeName(p.steer),
+             p.engaging ? "Engagement…  " : "", p.adjusting ? "Cap modifié  " : "", p.status,
+             BgNet_PilotCommandsAvailable() ? "" : "\nCommandes pas encore actives");
     setText(s_info, buf);
     if (p.alarm != 0) {
       const char *text = BgNet_PilotAlarmText(p.alarm);
@@ -141,6 +199,7 @@ void pilotRefresh() {
   setText(s_dtw.value, val);
   setText(s_dtw.unit, distanceUnit(g_settings.distance));
 
+  refreshCommands(d);
   refreshRudder(s_rudder_bar, s_rudder_value);
 }
 
