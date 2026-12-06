@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include "freertos/FreeRTOS.h"
 #include "driver/uart.h"
+#include "hal/uart_ll.h"
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
@@ -60,32 +61,37 @@ uint32_t g_last_frames = 0;
 struct RawByte {
   uint8_t b;
   bool parity;  // a parity error was reported while this byte was read (approximate)
+  bool frame;   // a framing error (stop bit at 0) was reported while this byte was read (approximate)
   uint32_t ms;
 };
 constexpr size_t kRawRing = 96;
 RawByte g_raw[kRawRing];
 size_t g_raw_count = 0;  // total bytes pushed
 uint32_t g_raw_parity_seen = 0;
+uint32_t g_raw_frame_seen = 0;
 constexpr uint32_t kCmdWindowMs = 400;  // bytes shown before the acknowledgement
 
 void rawPush(uint8_t b, uint32_t ms) {
-  const uint32_t parity = g_err_parity;
-  g_raw[g_raw_count % kRawRing] = {b, parity != g_raw_parity_seen, ms};
+  const uint32_t parity = g_err_parity, frame = g_err_frame;
+  g_raw[g_raw_count % kRawRing] = {b, parity != g_raw_parity_seen, frame != g_raw_frame_seen, ms};
   g_raw_parity_seen = parity;
+  g_raw_frame_seen = frame;
   g_raw_count++;
 }
 
-// "[BG CMD] before ack 0E (to 51): 51 12 03 ..." with "!" after the bytes read with a parity error.
+// "[BG CMD] before ack 0E (to 51): 51 12 03 ..." with "!" after the bytes read with a parity error and "~" after
+// those read with a framing error. With the line set to no parity and 1 stop bit, the 9th bit of an 8051-style
+// 9-bit UART is read as the stop bit: "~" then marks the bytes sent with a 9th bit at 0.
 void printCommandContext(const uint8_t *f, uint32_t start_ms) {
   if (!g_traces) return;
-  char line[600];
+  char line[800];
   size_t n = snprintf(line, sizeof(line), "[BG CMD] raw bytes in the %lu ms before ack %02X (pilot %02X -> %02X):",
                       (unsigned long)kCmdWindowMs, f[5], f[1], f[0]);
   const size_t first = g_raw_count > kRawRing ? g_raw_count - kRawRing : 0;
   for (size_t i = first; i < g_raw_count && n + 6 < sizeof(line); i++) {
     const RawByte &r = g_raw[i % kRawRing];
     if (start_ms - r.ms > kCmdWindowMs) continue;
-    n += snprintf(line + n, sizeof(line) - n, " %02X%s", r.b, r.parity ? "!" : "");
+    n += snprintf(line + n, sizeof(line) - n, " %02X%s%s", r.b, r.parity ? "!" : "", r.frame ? "~" : "");
   }
   Serial.println(line);
 }
@@ -260,6 +266,9 @@ void applyConfig() {
   if (g_cfg.rx_inverted) inv |= UART_SIGNAL_RXD_INV;
   if (g_cfg.tx_inverted) inv |= UART_SIGNAL_TXD_INV;
   uart_set_line_inverse(UART_NUM_1, inv);  // Serial1
+  // Keep the bytes received with a parity / frame error in the RX FIFO (ERR_WR_MASK = 0, the reset value, forced in
+  // case a driver changed it): a unit using the 9th bit differently must still be seen, only counted as an error.
+  uart_ll_discard_error_data(UART_LL_GET_HW(UART_NUM_1), false);
   uart_flush_input(UART_NUM_1);
   if (g_traces) {
     Serial.printf("[BG] line: %lu baud 8%s%u, RX %s, TX %s\n", (unsigned long)g_cfg.baud, parityText(g_cfg.parity),
