@@ -33,10 +33,18 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 - **Bus debug pages** (Settings → Diagnostic des bus):
   - **NMEA2000**: CAN controller state, this node's address, TEC / REC, frame, message, bus error and lost frame
     counters, the devices on the bus (address, model from the product information) and the PGNs received, with
-    their counters;
+    their counters; switch of the B&G Network → NMEA2000 transmission, with the state of each PGN sent;
   - **B&G Network**: baud rate, parity, stop bits and RX / TX polarity changed live (saved in flash), frame, byte
     and error counters, the decoded pilot state, and the lists of the source addresses, message types and data
-    channels seen on the bus with their counters and last values.
+    channels seen on the bus with their counters and last values; switch of the wind transmission, with the frames
+    sent and the collisions.
+- **Bus bridge (experimental, off at every start-up)**:
+  - B&G Network → NMEA2000: rudder angle (PGN 127245), pilot mode and locked heading (127237), pilot compass heading
+    (127250), data the ACP2 does not give on its NMEA0183 output. A PGN already sent by another device is not sent.
+  - NMEA2000 → B&G Network: AWA, AWS, TWA, TWS and TWD (magnetic) sent as the wind processor (address 0x05) every
+    500 ms, when the bus is idle; every frame is read back to detect collisions, and the transmission stops if
+    another wind processor is heard. Encoding from the captured frames of
+    [pyfastnet](https://github.com/ghotihook/pyfastnet).
 - B&G Network frames can be printed on the serial console with millisecond timestamps (`BGNET_DEBUG_TRACES`).
 
 | Autopilot | Tides | Trip |
@@ -57,9 +65,9 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
 - **NMEA2000**: board CAN H / L to the backbone (M12 A-coded connector: pin 2 NET-S +12 V, pin 3 NET-C 0 V,
   pin 4 NET-H, pin 5 NET-L, pin 1 shield). The CAN lines share GPIO19/20 with the native USB port: the firmware routes
   them to CAN with the USB/CAN switch (IO expander EXIO5).
-- **B&G Network** (optional, listen only): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
+- **B&G Network** (optional): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
   28800 for H2000 / H3000: set it on the debug page, or change `BGNET_BAUD` in `main/bus/bgnet.h`).
-  Transmit stage (not used yet) on GPIO6: non-inverting LM393 open-collector comparator, so TX polarity "Normale"
+  Transmit stage (wind transmission only, see the bus bridge) on GPIO6: non-inverting LM393 open-collector comparator, so TX polarity "Normale"
   by default; set `BGNET_TX_INVERTED` to 1 in `main/bus/bgnet.h` for a transistor stage driven directly by GPIO6.
 - Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `main/board/lcd7b_board.h`.
 
@@ -92,7 +100,7 @@ idf.py -p /dev/ttyACM0 flash monitor
   - `bus/`: `n2k_data.*` standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from
     the apparent wind and the boat speed; `n2k_extra.*`, `n2k_time.*`: link state, sea temperature, clock;
     `n2k_stats.*`, `n2k_pgn_names.cpp`, `n2k_debug.*`: NMEA2000 diagnostics; `bgnet*`: B&G Network listener, line
-    settings and statistics;
+    settings, statistics and wind transmission; `bus_bridge.*`: B&G Network ↔ NMEA2000 bridge;
   - `nav/`: tide predictions (`tides*`), trip statistics (`trip.*`);
   - `sys/`: time base (`sys_time.*`) and NVS storage (`nvs_store.*`);
   - `ui/`: LVGL interface: `ui_core.cpp` (styles, themes, top bar, pages, demo data), `ui_page_*.cpp` (one file per

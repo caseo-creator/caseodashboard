@@ -9,7 +9,8 @@
 // Transmission goes out on GPIO6 through the CaseoDashExtension interface board: a non-inverting open-collector
 // comparator (LM393) pulls the bus line to 0 V when GPIO6 is low, the bus pull-up gives the high level. The UART TX
 // is therefore NOT inverted by default (BGNET_TX_INVERTED 0): the idle UART (high) leaves the line released. Set
-// BGNET_TX_INVERTED to 1 for an inverting stage (NPN / N-MOSFET driven directly by GPIO6). Nothing is transmitted yet.
+// BGNET_TX_INVERTED to 1 for an inverting stage (NPN / N-MOSFET driven directly by GPIO6). Only the wind is
+// transmitted, when enabled on the debug page (see below).
 //
 // Frame: TO, FROM, SIZE, COMMAND, HEADER_CS, then SIZE body bytes, then BODY_CS.
 // HEADER_CS makes the 5 header bytes sum to 0 (mod 256); BODY_CS likewise for the body (some sources seed it with 0x56,
@@ -185,6 +186,49 @@ const char *BgNet_SteerModeName(uint8_t steer);
 const char *BgNet_PilotAlarmText(uint16_t code);
 // Rudder angle (degrees, + starboard) from BGNET_RUDDER_CHANNEL; false when not received in the last 3 s.
 bool BgNet_Rudder(float *deg);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Wind transmission (experimental, off at start-up): the NMEA2000 wind is sent on the B&G Network as a wind processor
+// would (FROM 0x05 "wind CPU", TO 0xFF broadcast, command 0x01), so that the pilot can use it (vane mode) and the B&G
+// displays can show it. Encoding from github.com/ghotihook/pyfastnet (captured frames of a B&G wind processor):
+//   ch 0x4D AWS kn, 0x4F AWS m/s, 0x55 TWS kn, 0x56 TWS m/s: format 0x61 / 0x51, signed 16-bit / 10
+//   ch 0x51 AWA, 0x59 TWA: format 0x13, segment byte (0xA0 / 0xA8 "-" before the digits = port, 0x20 / 0x28 after =
+//                          starboard) then the angle 0..180 on one byte
+//   ch 0x6D TWD: format 0x08, segment 0x66 ("°M") and 9-bit value (magnetic)
+// Bus access: a frame only starts after BGNET_TX_IDLE_MS without any received byte; the receiver reads every frame
+// back (SP3485 always receiving): a matching read-back counts as an echo, a missing or corrupted one as a collision.
+// A frame from 0x05 that is not our echo means that a real wind processor is on the bus: transmission stops at once.
+// ---------------------------------------------------------------------------------------------------------------
+#ifndef BGNET_WIND_ADDRESS
+#define BGNET_WIND_ADDRESS 0x05
+#endif
+#ifndef BGNET_WIND_PERIOD_MS
+#define BGNET_WIND_PERIOD_MS 500
+#endif
+#ifndef BGNET_TX_IDLE_MS
+#define BGNET_TX_IDLE_MS 6
+#endif
+struct BgNetWind {  // NAN = not available
+  float awa;  // degrees, -180..180, negative = port
+  float aws;  // knots
+  float twa;  // degrees, -180..180, negative = port
+  float tws;  // knots
+  float twd;  // degrees magnetic, 0..360
+};
+// Latest wind to send (called from the bus task with the NMEA2000 values).
+void BgNet_SetWind(const BgNetWind &wind);
+void BgNet_SetWindTx(bool on);  // UI; refused (stays off) while another wind processor is on the bus
+bool BgNet_WindTxEnabled();
+struct BgNetTxStats {
+  uint32_t sent;        // frames written to the UART
+  uint32_t echo_ok;     // read back identical
+  uint32_t collisions;  // read back missing or corrupted
+  uint32_t deferred;    // send time reached while the bus was busy (sent a little later)
+  uint32_t no_data;     // send time reached without any fresh wind value
+  uint32_t last_sent_ms;
+  bool conflict;        // another unit sends from BGNET_WIND_ADDRESS (transmission stopped)
+};
+void BgNet_GetTxStats(BgNetTxStats *out);
 
 // Names of the known commands and data channels ("" / "?" when unknown).
 const char *BgNet_CommandName(uint8_t command);

@@ -75,6 +75,12 @@ void BgNet_FormatValue(const BgNetCounter &c, char *out, size_t cap) {
     else snprintf(out, cap, "%.*f", div == 10 ? 1 : div == 100 ? 2 : 3, (double)v / div);
     return;
   }
+  if (c.len >= 2 && type == 0x3) {  // segment + 8-bit value, segment bit 7 = port (negative)
+    const int v = (d[0] & 0x80) ? -d[1] : d[1];
+    if (div == 1) snprintf(out, cap, "%d", v);
+    else snprintf(out, cap, "%.*f", div == 10 ? 1 : div == 100 ? 2 : 3, (double)v / div);
+    return;
+  }
   if (type == 0xF) {
     snprintf(out, cap, "--");
     return;

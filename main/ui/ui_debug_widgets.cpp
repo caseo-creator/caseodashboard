@@ -77,6 +77,13 @@ lv_obj_t *debugInfo(lv_obj_t *parent, const char *title) {
   return v;
 }
 
+lv_obj_t *debugSwitch(lv_obj_t *parent, const char *title, lv_event_cb_t on_change) {
+  lv_obj_t *sw = lv_switch_create(titledRow(parent, title));
+  lv_obj_set_size(sw, 76, 38);
+  lv_obj_add_event_cb(sw, on_change, LV_EVENT_VALUE_CHANGED, nullptr);
+  return sw;
+}
+
 lv_obj_t *debugButtons(lv_obj_t *left) {
   lv_obj_t *b = plainBox(left);
   lv_obj_set_size(b, LV_PCT(100), LV_SIZE_CONTENT);

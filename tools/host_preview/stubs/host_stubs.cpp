@@ -6,6 +6,7 @@
 #include "n2k_time.h"
 #include "n2k_extra.h"
 #include "bgnet.h"
+#include "bus_bridge.h"
 #include "n2k_stats.h"
 #include <string.h>
 LinkState N2kExtra_Link() { return LinkState::Error; }  // alone on the PC: shows the red LED
@@ -34,6 +35,24 @@ void BgNet_GetStats(BgNetStats *s) {  // the traces of the real bus: an ACP2 pil
   }
 }
 bool BgNet_Rudder(float *) { return false; }
+// Transmissions shown as running (debug page captures).
+void BgNet_SetWind(const BgNetWind &) {}
+void BgNet_SetWindTx(bool) {}
+bool BgNet_WindTxEnabled() { return true; }
+void BgNet_GetTxStats(BgNetTxStats *t) {
+  *t = {};
+  t->sent = 1234;
+  t->echo_ok = 1230;
+  t->collisions = 4;
+  t->last_sent_ms = millis();
+}
+void Bridge_SetN2kTx(bool) {}
+bool Bridge_N2kTxEnabled() { return true; }
+void Bridge_GetN2kStats(BridgePgnStats out[kBridgePgnCount]) {
+  out[0] = {127245, kBridgeSending, 0, 4812, 0, millis()};
+  out[1] = {127237, kBridgeSending, 0, 1203, 0, millis()};
+  out[2] = {127250, kBridgeOther, 35, 0, 0, 0};
+}
 bool BgNet_PilotCommandsAvailable() { return false; }
 bool BgNet_SendPilotCommand(BgNetPilotCommand) { return false; }
 bool BgNet_GetPilot(BgNetPilot *p) {

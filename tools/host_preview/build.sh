@@ -23,7 +23,7 @@ fi
 M=$SK/main
 rm -rf app && mkdir app
 cp $M/ui/* $M/nav/tides* $M/nav/trip.* app/
-cp $M/bus/n2k_time.h $M/bus/n2k_extra.h $M/bus/n2k_data.h $M/bus/n2k_stats.h $M/bus/bgnet.h app/
+cp $M/bus/n2k_time.h $M/bus/n2k_extra.h $M/bus/n2k_data.h $M/bus/n2k_stats.h $M/bus/bgnet.h $M/bus/bus_bridge.h app/
 cp $M/bus/bgnet_names.cpp $M/bus/n2k_pgn_names.cpp $M/board/lvgl_port.h app/
 cp ../stubs/lcd7b_board.h app/
 for f in app/*.c; do gcc $FL -c $f -o ${f%.c}.o; done

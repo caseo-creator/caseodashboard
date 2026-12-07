@@ -49,5 +49,8 @@ void N2kStats_Get(N2kStats *out);
 // Clears the traffic counters (applied by N2kStats_Loop()); the controller counters are the driver's own.
 void N2kStats_Reset();
 
+// Address of a device that sent `pgn` in the last `within_ms` ms (this node's own messages are not received), or -1.
+int N2kStats_PgnSource(uint32_t pgn, uint32_t within_ms);
+
 // Short French name of a PGN, "" when unknown ("propriétaire" for the proprietary ranges).
 const char *N2kStats_PgnName(uint32_t pgn);

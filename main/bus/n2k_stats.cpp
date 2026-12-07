@@ -23,6 +23,7 @@ std::atomic<uint32_t> g_frames{0};
 uint32_t g_messages = 0;
 N2kSourceCounter g_sources[kN2kMaxSources];
 N2kPgnCounter g_pgns[kN2kMaxPgns];
+uint8_t g_pgn_source[kN2kMaxPgns];  // last source of each g_pgns entry
 int g_source_count = 0, g_pgn_count = 0;
 volatile bool g_reset_pending = false;
 bool g_names_dirty = false;
@@ -47,17 +48,19 @@ N2kSourceCounter *findSource(uint8_t address, bool create) {
   return &g_sources[i];
 }
 
-void bumpPgn(uint32_t pgn, uint32_t now) {
+void bumpPgn(uint32_t pgn, uint8_t source, uint32_t now) {
   int i = 0;
   while (i < g_pgn_count && g_pgns[i].pgn < pgn) i++;
   if (i == g_pgn_count || g_pgns[i].pgn != pgn) {
     if (g_pgn_count == kN2kMaxPgns) return;
     memmove(g_pgns + i + 1, g_pgns + i, (g_pgn_count - i) * sizeof(g_pgns[0]));
+    memmove(g_pgn_source + i + 1, g_pgn_source + i, (g_pgn_count - i) * sizeof(g_pgn_source[0]));
     g_pgns[i] = {pgn, 0, 0};
     g_pgn_count++;
   }
   g_pgns[i].count++;
   g_pgns[i].last_ms = now;
+  g_pgn_source[i] = source;
 }
 
 // Every complete message (called from NMEA2000.ParseMessages() in the main loop).
@@ -74,7 +77,7 @@ class MsgCounter : public tNMEA2000::tMsgHandler {
       s->count++;
       s->last_ms = now;
     }
-    bumpPgn(msg.PGN, now);
+    bumpPgn(msg.PGN, msg.Source, now);
     portEXIT_CRITICAL(&g_mux);
   }
 };
@@ -157,4 +160,18 @@ void N2kStats_Get(N2kStats *out) {
   memcpy(out->sources, g_sources, g_source_count * sizeof(g_sources[0]));
   memcpy(out->pgns, g_pgns, g_pgn_count * sizeof(g_pgns[0]));
   portEXIT_CRITICAL(&g_mux);
+}
+
+int N2kStats_PgnSource(uint32_t pgn, uint32_t within_ms) {
+  const uint32_t now = millis();
+  int source = -1;
+  portENTER_CRITICAL(&g_mux);
+  for (int i = 0; i < g_pgn_count; i++) {
+    if (g_pgns[i].pgn == pgn) {
+      if (now - g_pgns[i].last_ms < within_ms) source = g_pgn_source[i];
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&g_mux);
+  return source;
 }

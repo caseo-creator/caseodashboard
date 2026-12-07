@@ -40,6 +40,7 @@
 #include "bgnet.h"
 #include "n2k_extra.h"
 #include "n2k_stats.h"
+#include "bus_bridge.h"
 
 namespace {
 
@@ -93,6 +94,7 @@ void start() {
   N2kTime_Attach(g_n2k);
   N2kExtra_Attach(g_n2k);       // bus LED, sea temperature
   N2kStats_Attach(g_n2k_twai);  // debug page: controller state, devices, PGN counters
+  Bridge_Attach(g_n2k);         // B&G Network <-> NMEA2000 bridge (both directions off until enabled on the debug pages)
 
   Lcd7bBoard::ReleaseUsbPadsForCan();  // GPIO19/20 default to the internal USB PHY
   if (Lcd7bBoard::EnsureCanRouting() < 0) {
@@ -119,6 +121,7 @@ void busTask(void *) {
   for (;;) {
     N2K::process(g_n2k);
     N2kStats_Loop();
+    Bridge_Loop();
     BgNet_Loop();
 #if N2K_DEBUG_TRACES
     N2kDebug_Loop(g_n2k);

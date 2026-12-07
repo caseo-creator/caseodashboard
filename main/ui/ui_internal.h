@@ -181,6 +181,7 @@ constexpr int32_t kDebugLeftW = 330;
 lv_obj_t *debugLeftPanel(lv_obj_t *tile, const char *title);
 lv_obj_t *debugDropdown(lv_obj_t *parent, const char *title, const char *options);
 lv_obj_t *debugInfo(lv_obj_t *parent, const char *title);  // "title   value" row, returns the value label
+lv_obj_t *debugSwitch(lv_obj_t *parent, const char *title, lv_event_cb_t on_change);  // "title  [switch]" row
 lv_obj_t *debugButtons(lv_obj_t *left);                    // wrapping row for the buttons
 lv_obj_t *debugRight(lv_obj_t *tile);
 struct DebugCounter {

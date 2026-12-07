@@ -1,6 +1,7 @@
 // B&G Network debug page, opened from the settings page: line settings (baud rate, parity, stop bits, RX / TX
 // polarity; applied at once and saved), frame and error counters, the decoded autopilot state, and the lists of the
-// source addresses, message types (command byte) and data channels (with their last value) seen on the bus.
+// source addresses, message types (command byte) and data channels (with their last value) seen on the bus. Also the
+// switch of the experimental wind transmission (NMEA2000 wind -> B&G Network, off at start-up) and its counters.
 
 #include "ui_internal.h"
 
@@ -17,6 +18,7 @@ const char *const kBaudOptions = "4800\n9600\n11000\n19200\n28800\n38400\n57600\
 
 lv_obj_t *s_baud = nullptr, *s_parity = nullptr, *s_stop = nullptr, *s_rx = nullptr, *s_tx = nullptr;
 DebugCounter s_frames, s_pilot, s_checksum, s_uart;
+lv_obj_t *s_wind_tx = nullptr, *s_wind_state = nullptr;
 DebugList s_sources, s_types, s_channels;
 DebugRate s_frame_rate, s_byte_rate;
 uint32_t s_last_refresh_ms = 0;
@@ -48,6 +50,11 @@ void onConfig(lv_event_t *) {
   BgNet_SetConfig(c);  // applied and saved by the main loop, counters cleared
 }
 
+void onWindTx(lv_event_t *) {
+  beep();
+  BgNet_SetWindTx(lv_obj_has_state(s_wind_tx, LV_STATE_CHECKED));  // refused while another wind processor talks
+}
+
 void onDefaults(lv_event_t *) {
   beep();
   BgNet_SetConfig(kBgNetDefaultConfig);
@@ -77,6 +84,8 @@ void bgnetBuild(lv_obj_t *tile) {
   for (lv_obj_t *dd : dropdowns) {
     lv_obj_add_event_cb(dd, onConfig, LV_EVENT_VALUE_CHANGED, nullptr);
   }
+  s_wind_tx = debugSwitch(left, "Émission vent", onWindTx);
+  s_wind_state = debugInfo(left, "Vent");
   lv_obj_t *buttons = debugButtons(left);
   lv_obj_set_size(makeButton(buttons, LV_SYMBOL_LEFT " Réglages", onBack, nullptr), LV_PCT(100), 54);
   lv_obj_set_size(makeButton(buttons, "Défaut", onDefaults, nullptr), 142, 54);
@@ -164,6 +173,29 @@ void bgnetRefresh() {
   snprintf(buf, sizeof(buf), "P%lu F%lu O%lu B%lu", (unsigned long)st.err_parity, (unsigned long)st.err_frame,
            (unsigned long)st.err_overflow, (unsigned long)st.err_break);
   setText(s_uart.detail, buf);
+
+  // Wind transmission
+  {
+    BgNetTxStats tx;
+    BgNet_GetTxStats(&tx);
+    const bool on = BgNet_WindTxEnabled();
+    lv_obj_set_state(s_wind_tx, LV_STATE_CHECKED, on);  // follows an automatic stop (conflict)
+    bool error = false;
+    if (tx.conflict) {
+      snprintf(buf, sizeof(buf), "conflit %02X", BGNET_WIND_ADDRESS);  // a real wind processor is on the bus
+      error = true;
+    } else if (!on) {
+      snprintf(buf, sizeof(buf), "arrêt");
+    } else if (tx.sent == 0) {
+      snprintf(buf, sizeof(buf), tx.no_data > 0 ? "pas de donnée" : "attente");
+    } else {  // frames sent, read-backs missing or corrupted
+      snprintf(buf, sizeof(buf), "%lu / coll. %lu", (unsigned long)tx.sent, (unsigned long)tx.collisions);
+      error = tx.collisions > tx.echo_ok;
+    }
+    setText(s_wind_state, buf);
+    if (error) lv_obj_set_style_text_color(s_wind_state, lv_color_hex(palette().port), 0);
+    else lv_obj_remove_local_style_prop(s_wind_state, LV_STYLE_TEXT_COLOR, 0);
+  }
 
   char c0[8], c1[24], c2[16], c3[16];
   const char *cells[] = {c0, c1, c2, c3};

@@ -9,7 +9,9 @@
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "hal/uart_ll.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/time.h>
@@ -62,6 +64,20 @@ uint32_t g_print_window_ms = 0;
 uint32_t g_printed_this_s = 0;
 #endif
 uint32_t g_suppressed = 0;
+
+// Wind transmission (see bgnet.h). g_wind and g_tx under g_mux.
+BgNetWind g_wind = {NAN, NAN, NAN, NAN, NAN};
+std::atomic<bool> g_wind_tx{false};
+BgNetTxStats g_tx = {};
+int64_t g_last_rx_us = 0;       // esp_timer time of the last received byte
+uint8_t g_echo[64];             // last frame sent, waiting for its read-back
+size_t g_echo_len = 0;
+uint32_t g_echo_ms = 0;
+constexpr uint32_t kEchoTimeoutMs = 200;
+uint32_t g_next_tx_ms = 0;
+bool g_deferring = false;
+uint32_t g_other_wind_ms = 0;   // last frame from BGNET_WIND_ADDRESS that was not our echo
+constexpr uint32_t kOtherWindHoldMs = 10000;
 uint32_t g_last_report_ms = 0;
 uint32_t g_last_bytes = 0;
 uint32_t g_last_frames = 0;
@@ -113,12 +129,12 @@ size_t g_sample_len = 0;
 // Total record length (channel + format + data) from the low nibble of the format byte; 0 = unknown.
 size_t recordLength(uint8_t fmt) {
   switch (fmt & 0x0F) {
-    case 0x1: case 0x2: case 0x8: return 4;
-    case 0x3: return 5;
+    case 0x1: case 0x2: case 0x3: case 0x8: return 4;  // x3: segment + 8-bit value (pyfastnet captures: AWA, TWA)
     case 0x4: return 6;
     case 0x5: return 4;   // timer mm:ss
     case 0x6: return 6;   // 4 segment characters
     case 0x7: return 10;  // 8 ASCII characters (pilot alarm text, NUL padded)
+    case 0xA: return 6;   // two signed 16-bit values (pyfastnet)
     case 0xB: return 6;
     case 0xF: return 2;   // no value (channel blanked)
     default:  return 0;
@@ -253,6 +269,11 @@ void resetStats() {
   g_source_count = g_command_count = g_channel_count = 0;
   g_pilot = kPilotReset;
   g_rudder_ms = 0;
+  {
+    const bool conflict = g_tx.conflict;
+    g_tx = {};
+    g_tx.conflict = conflict;
+  }
   g_bytes = g_frames_ok = g_frames_seeded = g_bad_body = g_resync_bytes = 0;
   g_err_parity = g_err_frame = g_err_overflow = g_err_break = 0;
   portEXIT_CRITICAL(&g_mux);
@@ -415,6 +436,9 @@ void printRecords(const uint8_t *body, size_t size) {
         }
         break;
       }
+      case 0x3:  // segment + 8-bit value; segment bit 7 = "-" before the digits = port (negative)
+        n += snprintf(line + n, sizeof(line) - n, " %g (seg %02X)", (double)((d[0] & 0x80) ? -d[1] : d[1]) / div, d[0]);
+        break;
       case 0x5:  // timer
         n += snprintf(line + n, sizeof(line) - n, " timer %02u:%02u", d[0], d[1]);
         break;
@@ -463,6 +487,106 @@ void printFrame(const uint8_t *f, size_t size, bool seeded, uint32_t ms, int64_t
   if (f[3] == 0x01) printRecords(f + 5, size);
 }
 
+// A frame from the wind processor address: our own read-back, or another wind processor (transmission stopped).
+void checkWindFrame(const uint8_t *f, size_t total) {
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&g_mux);
+  if (g_echo_len == total && memcmp(f, g_echo, total) == 0) {
+    g_tx.echo_ok++;
+    g_echo_len = 0;
+  } else {
+    g_other_wind_ms = now != 0 ? now : 1;
+    g_tx.conflict = true;
+    g_wind_tx = false;
+  }
+  portEXIT_CRITICAL(&g_mux);
+}
+
+// Wind data frame, returns its length (0: no fresh value).
+size_t buildWindFrame(const BgNetWind &w, uint8_t *f, size_t cap) {
+  size_t n = 5;
+  auto speed = [&](uint8_t ch, uint8_t fmt, float v) {  // signed 16-bit / 10
+    if (isnan(v) || n + 4 > cap - 1) return;
+    long x = lroundf(v * 10.0f);
+    if (x < -32768) x = -32768;
+    if (x > 32767) x = 32767;
+    f[n++] = ch;
+    f[n++] = fmt;
+    f[n++] = (uint8_t)((x >> 8) & 0xFF);
+    f[n++] = (uint8_t)(x & 0xFF);
+  };
+  auto angle = [&](uint8_t ch, float a, uint8_t port_seg, uint8_t stbd_seg) {  // side in the segment byte
+    if (isnan(a) || n + 4 > cap - 1) return;
+    long m = lroundf(fabsf(a));
+    if (m > 180) m = 180;
+    f[n++] = ch;
+    f[n++] = 0x13;
+    f[n++] = a < 0 && m != 0 ? port_seg : stbd_seg;
+    f[n++] = (uint8_t)m;
+  };
+  constexpr float kMsPerKn = 0.514444f;
+  speed(0x4D, 0x61, w.aws);
+  speed(0x4F, 0x61, w.aws * kMsPerKn);
+  angle(0x51, w.awa, 0xA0, 0x20);
+  speed(0x55, 0x51, w.tws);
+  speed(0x56, 0x61, w.tws * kMsPerKn);
+  angle(0x59, w.twa, 0xA8, 0x28);
+  if (!isnan(w.twd) && n + 4 <= cap - 1) {  // 9-bit value with the "°M" segment code
+    const long v = ((lroundf(w.twd) % 360) + 360) % 360;
+    f[n++] = 0x6D;
+    f[n++] = 0x08;
+    f[n++] = (uint8_t)((0x66 << 1) | ((v >> 8) & 1));
+    f[n++] = (uint8_t)(v & 0xFF);
+  }
+  if (n == 5) return 0;
+  f[0] = 0xFF;  // broadcast
+  f[1] = BGNET_WIND_ADDRESS;
+  f[2] = (uint8_t)(n - 5);
+  f[3] = 0x01;  // data
+  f[4] = (uint8_t)(0 - (f[0] + f[1] + f[2] + f[3]));
+  f[n] = (uint8_t)(0 - sum8(f + 5, n - 5));
+  return n + 1;
+}
+
+// Sends the wind every BGNET_WIND_PERIOD_MS, once the bus has been idle for BGNET_TX_IDLE_MS.
+void windTx() {
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&g_mux);
+  if (g_echo_len != 0 && now - g_echo_ms > kEchoTimeoutMs) {  // no read-back: collision, or no transmitter
+    g_tx.collisions++;
+    g_echo_len = 0;
+  }
+  const bool waiting_echo = g_echo_len != 0;
+  const BgNetWind w = g_wind;
+  portEXIT_CRITICAL(&g_mux);
+  if (!g_wind_tx || g_cfg_pending || waiting_echo || (int32_t)(now - g_next_tx_ms) < 0) return;
+  if (esp_timer_get_time() - g_last_rx_us < (int64_t)BGNET_TX_IDLE_MS * 1000) {
+    if (!g_deferring) {
+      g_deferring = true;
+      portENTER_CRITICAL(&g_mux);
+      g_tx.deferred++;
+      portEXIT_CRITICAL(&g_mux);
+    }
+    return;
+  }
+  g_deferring = false;
+  g_next_tx_ms = now + BGNET_WIND_PERIOD_MS;
+  uint8_t f[sizeof(g_echo)];
+  const size_t len = buildWindFrame(w, f, sizeof(f));
+  portENTER_CRITICAL(&g_mux);
+  if (len == 0) {
+    g_tx.no_data++;
+  } else {
+    memcpy(g_echo, f, len);
+    g_echo_len = len;
+    g_echo_ms = now;
+    g_tx.sent++;
+    g_tx.last_sent_ms = now;
+  }
+  portEXIT_CRITICAL(&g_mux);
+  if (len != 0) uart_write_bytes(kUart, f, len);
+}
+
 void drop(size_t k) {
   memmove(g_buf, g_buf + k, g_len - k);
   memmove(g_ms, g_ms + k, (g_len - k) * sizeof(g_ms[0]));
@@ -492,6 +616,7 @@ void parse() {
       g_frames_ok++;
       g_last_frame_ms = millis();
       if (seeded) g_frames_seeded++;
+      if (g_buf[1] == BGNET_WIND_ADDRESS) checkWindFrame(g_buf, total);
       countFrame(g_buf, size);
       printFrame(g_buf, size, seeded, g_ms[total - 1], g_us[total - 1]);
       if (g_buf[3] == 0xFD) printCommandContext(g_buf, g_ms[0]);
@@ -591,6 +716,7 @@ void BgNet_Loop() {
   uart_get_buffered_data_len(kUart, &avail);
   if (avail > sizeof(chunk)) avail = sizeof(chunk);  // the rest at the next call
   const int got = avail > 0 ? uart_read_bytes(kUart, chunk, avail, 0) : 0;
+  if (got > 0) g_last_rx_us = esp_timer_get_time();
   const uint32_t ms = millis();
   struct timeval tv;
   gettimeofday(&tv, nullptr);
@@ -612,6 +738,7 @@ void BgNet_Loop() {
     g_buf[g_len++] = (uint8_t)c;
   }
   parse();
+  windTx();
   report();
 }
 
@@ -676,5 +803,31 @@ void BgNet_GetStats(BgNetStats *out) {
   memcpy(out->sources, g_sources, g_source_count * sizeof(g_sources[0]));
   memcpy(out->commands, g_commands, g_command_count * sizeof(g_commands[0]));
   memcpy(out->channels, g_channels, g_channel_count * sizeof(g_channels[0]));
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void BgNet_SetWind(const BgNetWind &wind) {
+  portENTER_CRITICAL(&g_mux);
+  g_wind = wind;
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void BgNet_SetWindTx(bool on) {
+  portENTER_CRITICAL(&g_mux);
+  if (on && g_other_wind_ms != 0 && millis() - g_other_wind_ms < kOtherWindHoldMs) {
+    on = false;  // a real wind processor is still talking
+  } else if (on) {
+    g_tx.conflict = false;
+  }
+  g_wind_tx = on;
+  g_echo_len = 0;
+  portEXIT_CRITICAL(&g_mux);
+}
+
+bool BgNet_WindTxEnabled() { return g_wind_tx; }
+
+void BgNet_GetTxStats(BgNetTxStats *out) {
+  portENTER_CRITICAL(&g_mux);
+  *out = g_tx;
   portEXIT_CRITICAL(&g_mux);
 }
