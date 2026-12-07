@@ -49,6 +49,18 @@ int main() {
     snprintf(name, sizeof(name), "page%d.raw", p);
     save(name);
   }
+  // Mid-slide frame, wind -> pilot (ui_slide.cpp: frozen images of both pages over the tileview).
+  lv_tileview_set_tile_by_index(tv, 0, 0, LV_ANIM_OFF);
+  run(1500);
+  lv_tileview_set_tile_by_index(tv, 1, 0, LV_ANIM_ON);
+  run(100);
+  {
+    lv_obj_t *last = lv_obj_get_child(scr, (int32_t)lv_obj_get_child_count(scr) - 1);
+    printf("slide overlay %s, scroll_x=%d\n", lv_obj_has_flag(last, LV_OBJ_FLAG_HIDDEN) ? "hidden" : "shown",
+           (int)lv_obj_get_scroll_x(tv));
+  }
+  save("slide.raw");
+  run(1500);
   // Bus debug pages (below the settings).
   ui::showDebugPage(ui::DebugPage::kN2k);
   run(3000);

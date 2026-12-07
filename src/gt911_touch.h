@@ -20,4 +20,15 @@ private:
 
   TwoWire *m_wire = nullptr;
   uint8_t m_addr = 0;
+
+  // Last report: returned again while the GT911 has no new one ready (it reports every ~10 ms, the touch is polled
+  // more often). Reporting "no touch" in between made LVGL see press / release / press, i.e. double clicks.
+  static constexpr uint8_t kMaxPoints = 5;
+  static constexpr uint32_t kHoldMs = 100;  // no new report for this long: the finger is considered lifted
+  uint8_t m_last_count = 0;
+  int16_t m_last_x[kMaxPoints] = {};
+  int16_t m_last_y[kMaxPoints] = {};
+  uint32_t m_last_ms = 0;
+
+  uint8_t lastPoints(int16_t *x, int16_t *y, uint8_t max_points);
 };

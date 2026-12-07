@@ -21,7 +21,7 @@ extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_
 LV_FONT_DECLARE(ui_font_big90);  // Montserrat ExtraBold 90 (ui_font_big90.c)
 
 #ifndef UI_DEMO_DEFAULT
-#define UI_DEMO_DEFAULT 0  // 1: start in demo mode (simulated values); switched from the settings page
+#define UI_DEMO_DEFAULT 0  // 1: demo mode (simulated values) on a fresh flash; then the settings page choice, saved
 #endif
 
 namespace ui {
@@ -161,6 +161,7 @@ void settingsLoad() {
   }
   g_settings.backlight = prefs.getInt("Ui_Backlight", 255);
   g_settings.palette = prefs.getInt("Ui_Palette", 0);
+  g_demo = prefs.getBool("Ui_Demo", UI_DEMO_DEFAULT != 0);
   prefs.end();
   if (g_settings.palette < 0 || g_settings.palette >= kPaletteCount) g_settings.palette = 0;
   if (g_settings.backlight < 50 || g_settings.backlight > 255) g_settings.backlight = 255;
@@ -737,6 +738,36 @@ void onScrollEnd(lv_event_t *) {
   lvgl_port_panel_restart();
 }
 
+// Title "Caséo": one tap goes to the home page (wind), a double tap to the settings. The single tap waits for the
+// LVGL double-click delay (400 ms) so that a double tap does not start a slide home first.
+lv_timer_t *g_title_tap_timer = nullptr;
+
+void goToPage(int col) {
+  if (g_page == col) return;
+  beep();
+  lv_tileview_set_tile_by_index(g_tiles, col, 0, LV_ANIM_ON);  // VALUE_CHANGED -> onTileChanged at the end
+}
+
+void titleTapTimer(lv_timer_t *) {
+  g_title_tap_timer = nullptr;
+  goToPage(kWind);
+}
+
+void onTitleClicked(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_DOUBLE_CLICKED) {
+    if (g_title_tap_timer != nullptr) {
+      lv_timer_delete(g_title_tap_timer);
+      g_title_tap_timer = nullptr;
+    }
+    goToPage(kSettings);
+    return;
+  }
+  if (g_title_tap_timer != nullptr) return;
+  g_title_tap_timer = lv_timer_create(titleTapTimer, 400, nullptr);
+  lv_timer_set_repeat_count(g_title_tap_timer, 1);
+  lv_timer_set_auto_delete(g_title_tap_timer, true);
+}
+
 // Top-bar arrows: slide to the previous / next page (no wrap-around).
 void onPageArrow(lv_event_t *e) {
   const int step = (int)(intptr_t)lv_event_get_user_data(e);
@@ -844,6 +875,10 @@ void buildTopBar(lv_obj_t *scr) {
   lv_obj_set_width(g_title, 260);
   lv_label_set_text(g_title, kTitle);
   lv_obj_set_width(g_title, LV_SIZE_CONTENT);
+  lv_obj_add_flag(g_title, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ext_click_area(g_title, 12);
+  lv_obj_add_event_cb(g_title, onTitleClicked, LV_EVENT_SINGLE_CLICKED, nullptr);
+  lv_obj_add_event_cb(g_title, onTitleClicked, LV_EVENT_DOUBLE_CLICKED, nullptr);
   g_source_label = lv_label_create(bar);  // "DÉMO", shown only in demo mode
   lv_obj_add_style(g_source_label, &st_title, 0);
 
@@ -910,8 +945,15 @@ void buildTopBar(lv_obj_t *scr) {
 constexpr time_t kDemoStartUtc = 1795945620;
 
 void setDemo(bool on) {
+  if (on == g_demo) return;
   g_demo = on;
   updateSourceLabel();
+  Preferences prefs;  // saved at once (the checkbox acts immediately, outside the settings OK / Cancel)
+  if (prefs.begin("Units_Space", false)) {
+    prefs.putBool("Ui_Demo", on);
+    prefs.end();
+    lvgl_port_panel_restart();  // a flash write stalls PSRAM access and can leave the RGB panel shifted
+  }
 }
 
 bool nowUtc(time_t *utc) {
@@ -1049,6 +1091,7 @@ void UiWidgets_Init() {
 
   lv_screen_load(scr);
   lv_obj_update_layout(scr);
+  slideInit(g_tiles);
   for (int i = 0; i < kPaletteCount; i++) {  // pre-render the dial images of every palette (start-up only)
     setStyleColors(kPalettes[i]);
     windRenderDial(i);

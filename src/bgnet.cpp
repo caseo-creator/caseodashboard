@@ -528,7 +528,7 @@ void BgNet_Begin(bool traces) {
                   "GPIO%d held high (SP3485 receive only)\n",
                   BGNET_RX_PIN, BGNET_TX_PIN, BGNET_RS485_DI_PIN);
   }
-  applyConfig();  // parity, stop bits, polarities (TX inverted by default: idle UART = transistor off)
+  applyConfig();  // parity, stop bits, polarities (TX normal by default: idle UART high = bus line released)
   g_last_report_ms = millis();
 }
 

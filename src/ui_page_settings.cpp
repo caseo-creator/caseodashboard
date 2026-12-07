@@ -1,5 +1,5 @@
 // Settings page: units, damping, backlight, demo mode, and the button to the B&G Network debug page. Saved in the
-// "Units_Space" flash namespace (demo mode excepted). The backlight slider acts live; Cancel restores it.
+// "Units_Space" flash namespace (demo mode: saved at once by setDemo). The backlight slider acts live; Cancel restores it.
 
 #include "ui_internal.h"
 
@@ -172,7 +172,7 @@ void settingsBuild(lv_obj_t *tile) {
   s_backlight = slider(right, "Rétroéclairage", 50, 255, &s_backlight_lbl, onBacklight);
 
 
-  s_demo = lv_checkbox_create(right);  // immediate, not saved
+  s_demo = lv_checkbox_create(right);  // immediate and saved at once, outside OK / Cancel
   lv_checkbox_set_text(s_demo, "Mode démo");
   lv_obj_add_style(s_demo, &st_title, 0);
   lv_obj_add_event_cb(s_demo, onDemo, LV_EVENT_VALUE_CHANGED, nullptr);

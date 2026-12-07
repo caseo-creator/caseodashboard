@@ -43,6 +43,7 @@ HostSerial Serial;
 uint32_t g_host_ms = 0;
 uint32_t millis() { return g_host_ms; }
 extern "C" void lvgl_port_panel_restart(void) {}
+extern "C" bool lvgl_port_copy_area(const lv_area_t *, void *, uint32_t) { return false; }
 void N2kTime_Attach(tNMEA2000 &) {}
 bool N2kTime_IsSet() { return false; }
 uint32_t N2kTime_SourcePgn() { return 129033; }

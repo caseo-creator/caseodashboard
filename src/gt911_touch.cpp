@@ -80,34 +80,50 @@ bool GT911Touch::readStatus(uint8_t &status) {
   return readReg(GT911_REG_STATUS, &status, 1);
 }
 
+uint8_t GT911Touch::lastPoints(int16_t *x, int16_t *y, uint8_t max_points) {
+  if (m_last_count == 0 || static_cast<uint32_t>(millis() - m_last_ms) > kHoldMs) {
+    m_last_count = 0;
+    return 0;
+  }
+  const uint8_t count = min<uint8_t>(m_last_count, max_points);
+  for (uint8_t i = 0; i < count; ++i) {
+    x[i] = m_last_x[i];
+    y[i] = m_last_y[i];
+  }
+  return count;
+}
+
 uint8_t GT911Touch::readPoints(int16_t *x, int16_t *y, uint8_t max_points) {
   uint8_t status = 0;
   if (!readReg(GT911_REG_STATUS, &status, 1)) {
-    return 0;
+    return lastPoints(x, y, max_points);  // I2C hiccup: keep the current state
   }
 
-  const uint8_t touched = static_cast<uint8_t>(status & 0x0F);
   const bool ready = (status & 0x80) != 0;
-  if (!ready || touched == 0) {
-    if (ready) {
-      writeByte(GT911_REG_STATUS, 0);
-    }
-    return 0;
+  if (!ready) {
+    return lastPoints(x, y, max_points);  // no new report yet: the finger has not moved or lifted
   }
-
-  const uint8_t count = min<uint8_t>(touched, max_points);
-  uint8_t point_buf[8 * 5] = {0};
-  if (!readReg(GT911_REG_POINTS, point_buf, static_cast<size_t>(count) * 8U)) {
+  const uint8_t touched = static_cast<uint8_t>(status & 0x0F);
+  if (touched == 0 || touched > kMaxPoints) {  // finger lifted (or invalid report)
+    m_last_count = 0;
     writeByte(GT911_REG_STATUS, 0);
     return 0;
   }
 
+  const uint8_t count = touched;
+  uint8_t point_buf[8 * kMaxPoints] = {0};
+  if (!readReg(GT911_REG_POINTS, point_buf, static_cast<size_t>(count) * 8U)) {
+    writeByte(GT911_REG_STATUS, 0);
+    return lastPoints(x, y, max_points);
+  }
+  writeByte(GT911_REG_STATUS, 0);
+
   for (uint8_t i = 0; i < count; ++i) {
     const uint8_t *p = &point_buf[i * 8U];
-    x[i] = static_cast<int16_t>(p[0] | (p[1] << 8));
-    y[i] = static_cast<int16_t>(p[2] | (p[3] << 8));
+    m_last_x[i] = static_cast<int16_t>(p[0] | (p[1] << 8));
+    m_last_y[i] = static_cast<int16_t>(p[2] | (p[3] << 8));
   }
-
-  writeByte(GT911_REG_STATUS, 0);
-  return count;
+  m_last_count = count;
+  m_last_ms = millis();
+  return lastPoints(x, y, max_points);
 }

@@ -52,12 +52,21 @@ void buildHub(Dial &d) {
   lv_obj_set_size(angles, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(angles, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_column(angles, 18, 0);
+  // Angles without a letter (the dial markers already say which is which), each one in a fixed width with the text
+  // centred: the row keeps its place when the digits change.
   d.hub_top = lv_label_create(angles);
   lv_obj_add_style(d.hub_top, &st_title, 0);
-  lv_label_set_text(d.hub_top, "A ---");
+  lv_label_set_text(d.hub_top, "888\xC2\xB0");
+  lv_obj_update_layout(d.hub_top);
+  const int32_t angle_w = lv_obj_get_width(d.hub_top);
+  lv_obj_set_width(d.hub_top, angle_w);
+  lv_obj_set_style_text_align(d.hub_top, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(d.hub_top, "---");
   d.hub_bottom = lv_label_create(angles);
   lv_obj_add_style(d.hub_bottom, &st_title, 0);
-  lv_label_set_text(d.hub_bottom, "T ---");
+  lv_obj_set_width(d.hub_bottom, angle_w);
+  lv_obj_set_style_text_align(d.hub_bottom, LV_TEXT_ALIGN_CENTER, 0);
+  lv_label_set_text(d.hub_bottom, "---");
   d.hub_value = lv_label_create(d.hub);
   lv_obj_add_style(d.hub_value, &st_big, 0);
   lv_label_set_text(d.hub_value, "--");
@@ -66,16 +75,16 @@ void buildHub(Dial &d) {
   lv_label_set_text(d.hub_unit, "");
 }
 
-// "A 40°" (letter of the dial marker) in the marker colour of that wind (0..180, either side).
-void angleLine(lv_obj_t *label, const char *prefix, bool ok, float angle, uint32_t color) {
+// "40°" in the marker colour of that wind (0..180, either side).
+void angleLine(lv_obj_t *label, bool ok, float angle, uint32_t color) {
   char line[24];
   if (ok) {
     float a = fmodf(angle, 360.0f);
     if (a < 0) a += 360.0f;
     if (a > 180.0f) a = 360.0f - a;
-    snprintf(line, sizeof(line), "%s %.0f\xC2\xB0", prefix, a);
+    snprintf(line, sizeof(line), "%.0f\xC2\xB0", a);
   } else {
-    snprintf(line, sizeof(line), "%s ---", prefix);
+    strcpy(line, "---");
   }
   setText(label, line);
   lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
@@ -92,8 +101,8 @@ void refreshHub(Dial &d) {
   if (g.aws_ok) formatSpeed(buf, sizeof(buf), g.aws, g_settings.wind);
   else strcpy(buf, "--");
   setText(d.hub_value, buf);
-  angleLine(d.hub_top, "A", g.awa_ok, g.awa, palette().awa);
-  angleLine(d.hub_bottom, "T", g.twa_ok, g.twa, palette().twa);
+  angleLine(d.hub_top, g.awa_ok, g.awa, palette().awa);
+  angleLine(d.hub_bottom, g.twa_ok, g.twa, palette().twa);
   snprintf(line, sizeof(line), "AWS %s", speedUnit(g_settings.wind));
   setText(d.hub_unit, line);
 }

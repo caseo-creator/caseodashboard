@@ -6,6 +6,7 @@
 #include <esp_heap_caps.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_rgb.h>
+#include "esp_idf_version.h"
 #include "esp_rom_sys.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -47,7 +48,12 @@ constexpr size_t kBufferPixels = kScreenWidth * kBufferLines;
 // These are the values to experiment with when tuning panel stability / artifacts.
 // Waveshare uses 30 MHz with PSRAM at 120 MHz (ESP-IDF); the Arduino core runs PSRAM at 80 MHz, so 30 MHz starves
 // the RGB DMA as soon as the UI animates and the image drifts. 18 MHz (~20 fps panel refresh) leaves enough bandwidth.
+// ESP-IDF build: PSRAM at 120 MHz (idf/sdkconfig.defaults) feeds 30 MHz, i.e. ~33 panel frames/s instead of ~20.
+#if defined(ARDUINO)
 uint32_t g_rgb_pclk_hz = 18'000'000;
+#else
+uint32_t g_rgb_pclk_hz = 30'000'000;
+#endif
 // Sync signals idle high (hsync/vsync_idle_low = 0), as in the Waveshare demo.
 bool g_rgb_hsync_idle_low = false;
 uint16_t g_rgb_hsync_front_porch = 48;
@@ -152,6 +158,25 @@ void finishSwap() {
   }
   g_swap_pending = false;
 }
+
+}  // namespace (temporarily closed for the C API below)
+
+extern "C" bool lvgl_port_copy_area(const lv_area_t *area, void *dst, uint32_t dst_stride) {
+  const uint16_t *fb = g_fb[g_back_fb];  // LVGL always draws into the back buffer: it holds the latest frame
+  if (fb == nullptr || area == nullptr || dst == nullptr) return false;
+  const int32_t x1 = area->x1 + g_ui_origin.x, y1 = area->y1 + g_ui_origin.y;
+  const int32_t x2 = area->x2 + g_ui_origin.x, y2 = area->y2 + g_ui_origin.y;
+  if (x1 < 0 || y1 < 0 || x2 >= kPanelWidth || y2 >= kPanelHeight || x2 < x1 || y2 < y1) return false;
+  const size_t row_bytes = static_cast<size_t>(x2 - x1 + 1) * sizeof(uint16_t);
+  uint8_t *d = static_cast<uint8_t *>(dst);
+  for (int32_t row = y1; row <= y2; ++row) {
+    memcpy(d, fb + static_cast<size_t>(row) * kPanelWidth + x1, row_bytes);
+    d += dst_stride;
+  }
+  return true;
+}
+
+namespace {
 
 uint32_t lvglTick(void) {
   return millis();
@@ -270,19 +295,24 @@ bool initTouchThenDisplay() {
   cfg.timings.flags.vsync_idle_low = g_rgb_vsync_idle_low;
   cfg.timings.flags.pclk_active_neg = g_rgb_pclk_active_neg;
   cfg.data_width = 16;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+  cfg.in_color_format = LCD_COLOR_FMT_RGB565;  // ESP-IDF 6: replaces bits_per_pixel
+  cfg.out_color_format = LCD_COLOR_FMT_RGB565;
+#else
   cfg.bits_per_pixel = 16;
+#endif
   cfg.num_fbs = kAvoidTearing ? 2 : 1;
   cfg.bounce_buffer_size_px = g_rgb_bounce_buffer_px;
-  cfg.psram_trans_align = 64;
-  cfg.hsync_gpio_num = 46;
-  cfg.vsync_gpio_num = 3;
-  cfg.de_gpio_num = 5;
-  cfg.pclk_gpio_num = 7;
-  cfg.disp_gpio_num = -1;
+  cfg.dma_burst_size = 64;  // shares its storage with the deprecated psram_trans_align in ESP-IDF 5.x
+  cfg.hsync_gpio_num = GPIO_NUM_46;
+  cfg.vsync_gpio_num = GPIO_NUM_3;
+  cfg.de_gpio_num = GPIO_NUM_5;
+  cfg.pclk_gpio_num = GPIO_NUM_7;
+  cfg.disp_gpio_num = GPIO_NUM_NC;
   // DATA0..15 = B3..B7, G2..G7, R3..R7 (Waveshare 7B rgb_lcd_port.h)
   const int data_pins[16] = {14, 38, 18, 17, 10, 39, 0, 45, 48, 47, 21, 1, 2, 42, 41, 40};
   for (int i = 0; i < 16; ++i) {
-    cfg.data_gpio_nums[i] = data_pins[i];
+    cfg.data_gpio_nums[i] = static_cast<gpio_num_t>(data_pins[i]);
   }
   cfg.flags.fb_in_psram = 1;
 

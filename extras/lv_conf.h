@@ -109,7 +109,12 @@
  * - LV_OS_MQX
  * - LV_OS_SDL2
  * - LV_OS_CUSTOM */
+#if !defined(ESP_PLATFORM) || defined(ARDUINO)  /* Arduino IDE build, PC preview */
 #define LV_USE_OS   LV_OS_NONE
+#else
+/* ESP-IDF build (idf/): FreeRTOS threads, so two draw units can render on both cores */
+#define LV_USE_OS   LV_OS_FREERTOS
+#endif
 
 #if LV_USE_OS == LV_OS_CUSTOM
     #define LV_OS_CUSTOM_INCLUDE <stdint.h>
@@ -194,7 +199,11 @@
     /** Set number of draw units.
      *  - > 1 requires operating system to be enabled in `LV_USE_OS`.
      *  - > 1 means multiple threads will render the screen in parallel. */
+    #if LV_USE_OS == LV_OS_NONE
     #define LV_DRAW_SW_DRAW_UNIT_CNT    1
+    #else
+    #define LV_DRAW_SW_DRAW_UNIT_CNT    2   /* ESP-IDF build: one render thread per core */
+    #endif
 
     /** Use Arm-2D to accelerate software (sw) rendering. */
     #define LV_USE_DRAW_ARM2D_SYNC      0
@@ -1098,10 +1107,15 @@
 #define LV_USE_SNAPSHOT 1
 
 /** 1: Enable system monitor component */
+#if !defined(ESP_PLATFORM) || defined(ARDUINO)
 #define LV_USE_SYSMON   0
+#else
+#define LV_USE_SYSMON   1   /* ESP-IDF build: FPS / CPU monitor while tuning the page slides */
+#endif
 #if LV_USE_SYSMON
     /** Get the idle percentage. E.g. uint32_t my_get_idle(void); */
-    #define LV_SYSMON_GET_IDLE lv_os_get_idle_percent
+    /* LVGL task idle time (lv_os_get_idle_percent needs FreeRTOS task-switch hooks) */
+    #define LV_SYSMON_GET_IDLE lv_timer_get_idle
     /** 1: Enable usage of lv_os_get_proc_idle_percent.*/
     #define LV_SYSMON_PROC_IDLE_AVAILABLE 0
     #if LV_SYSMON_PROC_IDLE_AVAILABLE
@@ -1112,7 +1126,7 @@
 
     /** 1: Show CPU usage and FPS count.
      *  - Requires `LV_USE_SYSMON = 1` */
-    #define LV_USE_PERF_MONITOR 0
+    #define LV_USE_PERF_MONITOR 1
     #if LV_USE_PERF_MONITOR
         #define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
 

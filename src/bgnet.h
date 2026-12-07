@@ -6,9 +6,10 @@
 // The SP3485 is used for reception only: GPIO16 (its DI input, which also drives the board's automatic direction
 // circuit) is held high as a plain GPIO, so its driver is never enabled and its receiver listens all the time, also
 // while this board transmits (read-back of its own bytes, collision detection).
-// Transmission goes out on GPIO6 through an external open-collector stage (NPN / N-MOSFET pulling the bus line to
-// 0 V, the bus pull-up gives the high level): the UART TX is inverted, so the idle UART leaves the transistor off and
-// the line released. Nothing is transmitted yet.
+// Transmission goes out on GPIO6 through the CaseoDashExtension interface board: a non-inverting open-collector
+// comparator (LM393) pulls the bus line to 0 V when GPIO6 is low, the bus pull-up gives the high level. The UART TX
+// is therefore NOT inverted by default (BGNET_TX_INVERTED 0): the idle UART (high) leaves the line released. Set
+// BGNET_TX_INVERTED to 1 for an inverting stage (NPN / N-MOSFET driven directly by GPIO6). Nothing is transmitted yet.
 //
 // Frame: TO, FROM, SIZE, COMMAND, HEADER_CS, then SIZE body bytes, then BODY_CS.
 // HEADER_CS makes the 5 header bytes sum to 0 (mod 256); BODY_CS likewise for the body (some sources seed it with 0x56,
@@ -27,6 +28,9 @@
 #endif
 #ifndef BGNET_TX_PIN
 #define BGNET_TX_PIN 6  // expansion header, to the open-collector transistor
+#endif
+#ifndef BGNET_TX_INVERTED
+#define BGNET_TX_INVERTED 0  // 0: non-inverting stage (LM393 comparator), 1: inverting stage (transistor)
 #endif
 #ifndef BGNET_RS485_DI_PIN
 #define BGNET_RS485_DI_PIN 16  // held high: SP3485 always receiving
@@ -67,9 +71,9 @@ struct BgNetConfig {
   uint8_t parity;     // BgNetParity
   uint8_t stop_bits;  // 1 or 2
   bool rx_inverted;   // RX line inverted (as if A / B were swapped)
-  bool tx_inverted;   // true for the open-collector stage (idle UART = transistor off)
+  bool tx_inverted;   // true for an inverting output stage (transistor), false for the LM393 comparator
 };
-constexpr BgNetConfig kBgNetDefaultConfig = {BGNET_BAUD, kBgNetParityOdd, 2, false, true};
+constexpr BgNetConfig kBgNetDefaultConfig = {BGNET_BAUD, kBgNetParityOdd, 2, false, BGNET_TX_INVERTED != 0};
 
 BgNetConfig BgNet_GetConfig();
 // Applied and saved by BgNet_Loop() (UART reprogrammed, counters cleared). Safe to call from the UI task.

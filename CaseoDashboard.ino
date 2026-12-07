@@ -10,6 +10,7 @@
 // ====================================================================================================================
 
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <lvgl.h>
 #include "src/lvgl_arduino_lcd7b.h"
 #include "src/lcd7b_board.h"
@@ -52,6 +53,12 @@ void setup() {
     while (true) delay(1000);
   }
 
+  // The core sends every malloc() under 4 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL) to internal RAM, and LVGL
+  // allocates all its objects, styles and label texts with malloc(): the UI pages filled the internal RAM, and the
+  // first gettimeofday() then aborted (no RAM left for its lock). From here on, plain malloc() goes to PSRAM first.
+  // Unaffected: task stacks, FreeRTOS objects, DMA / driver buffers (explicit internal capabilities).
+  heap_caps_malloc_extmem_enable(32);
+
   if (!Lcd7bBoard::StartBeeperTask(1, 1, 2048)) {  // alarm beeps (needs LCD7B_BUZZER_GPIO, see lcd7b_board.h)
     Serial.println("[BOOT] beeper task creation failed");
   }
@@ -86,7 +93,10 @@ void setup() {
 #endif
 
   BgNet_Begin(BGNET_DEBUG_TRACES);
-  Serial.println("CaseoDashboard ready");
+  Serial.printf("CaseoDashboard ready (internal RAM free %u, largest block %u; PSRAM free %u)\n",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
 void loop() {

@@ -59,7 +59,14 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
   them to CAN with the USB/CAN switch (IO expander EXIO5).
 - **B&G Network** (optional, listen only): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
   28800 for H2000 / H3000: set it on the debug page, or change `BGNET_BAUD` in `src/bgnet.h`).
+  Transmit stage (not used yet) on GPIO6: non-inverting LM393 open-collector comparator, so TX polarity "Normale"
+  by default; set `BGNET_TX_INVERTED` to 1 in `src/bgnet.h` for a transistor stage driven directly by GPIO6.
 - Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `src/lcd7b_board.h`.
+
+## ESP-IDF build (experimental)
+
+`idf/` builds the same sources with ESP-IDF v6.1 (thin Arduino compatibility layer over the ESP-IDF drivers), see
+[`idf/README.md`](idf/README.md).
 
 ## Building
 

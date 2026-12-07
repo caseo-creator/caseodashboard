@@ -152,6 +152,8 @@ void setDemo(bool on);
 void tidesBuild(lv_obj_t *tile);
 void tidesRefresh();
 void pilotBuild(lv_obj_t *tile);
+// Page slides with frozen images of the two pages (ui_slide.cpp); call once the tileview is built.
+void slideInit(lv_obj_t *tileview);
 void pilotRefresh();
 void windBuild(lv_obj_t *tile);
 void windRefresh();
