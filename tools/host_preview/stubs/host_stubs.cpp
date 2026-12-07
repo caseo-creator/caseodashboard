@@ -1,4 +1,6 @@
-#include <Arduino.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "sys_time.h"
 #include "n2k_data.h"
 #include <time.h>
 #include "n2k_time.h"
@@ -35,13 +37,12 @@ bool BgNet_Rudder(float *) { return false; }
 bool BgNet_PilotCommandsAvailable() { return false; }
 bool BgNet_SendPilotCommand(BgNetPilotCommand) { return false; }
 bool BgNet_GetPilot(BgNetPilot *p) {
-  *p = {kBgNetPilotAuto, 0x12, 0x1101, 27, 27, g_host_ms, false, false, 0, ""};
+  *p = {kBgNetPilotAuto, 0x12, 0x1101, 27, 27, g_host_ms, false, 0, 0, "", false};
   return true;
 }
-#include "lvgl_arduino_lcd7b.h"
-HostSerial Serial;
+#include "lvgl_port.h"
 uint32_t g_host_ms = 0;
-uint32_t millis() { return g_host_ms; }
+extern "C" uint32_t millis(void) { return g_host_ms; }
 extern "C" void lvgl_port_panel_restart(void) {}
 extern "C" bool lvgl_port_copy_area(const lv_area_t *, void *, uint32_t) { return false; }
 void N2kTime_Attach(tNMEA2000 &) {}

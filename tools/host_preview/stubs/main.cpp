@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "ui_widgets.h"
+#include "ui.h"
 #include "ui_internal.h"
 extern uint32_t g_host_ms;
 static uint16_t fb[1024 * 600];
@@ -36,7 +36,7 @@ int main() {
   lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
   lv_display_set_buffers(d, drawbuf, NULL, sizeof(drawbuf), LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(d, flush);
-  UiWidgets_Init();
+  Ui_Init();
   run(90000);  // demo boat sails ~280 m: the trip has started
   lv_obj_t *scr = lv_screen_active();
   lv_obj_t *tv = NULL;

@@ -1,0 +1,61 @@
+# CaseoDashboard - ESP-IDF configuration defaults (ESP32-S3, octal PSRAM, 16 MB flash).
+# Run "idf.py set-target esp32s3" once, then "idf.py build". sdkconfig is generated from this file (not versioned).
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash 16 MB QIO (120 MHz, see PSRAM below), partition table in partitions.csv
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# CPU, FreeRTOS tick of 1 ms (the bus loop waits 1 tick between passes)
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_FREERTOS_HZ=1000
+
+# Octal PSRAM, usable by malloc(). 120 MHz PSRAM and flash, as in the Waveshare ESP-IDF LVGL demo for this board
+# (experimental in ESP-IDF): more bandwidth for LVGL and the RGB DMA.
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_120M=y
+CONFIG_SPIRAM_TIMING_MEASURE_TEMPERATURE_INTERVAL_SECOND=5
+CONFIG_BOOTLOADER_FLASH_DC_AWARE=y
+CONFIG_ESPTOOLPY_FLASHFREQ_120M=y
+CONFIG_SPI_FLASH_HPM_ENA=y
+# Code and constants run from PSRAM: the display keeps its data while flash is written (NVS).
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=0
+
+# Larger caches (Waveshare LVGL demo values)
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+
+# RGB panel and its DMA: restart at VSYNC, GDMA handlers in IRAM
+CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
+CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
+
+# Console on UART0 (USB-C "UART" port), 115200. No USB-Serial-JTAG console: GPIO19/20 carry the CAN bus.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# Watchdogs: the task watchdog does not watch the idle tasks (LVGL keeps both cores busy during redraws)
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=n
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+
+# Brownout detector at the highest level
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
+
+# Optimisation for speed (the 3 MB app partition leaves room)
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Unused radios: never initialised (no WiFi / Bluetooth code), Bluetooth controller not built
+CONFIG_BT_ENABLED=n
+
+# LVGL: use main/lv_conf.h (LV_CONF_PATH set in CMakeLists.txt), not the Kconfig options
+CONFIG_LV_CONF_SKIP=n

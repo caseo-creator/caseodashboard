@@ -4,7 +4,7 @@ for the big values (apparent wind speed, autopilot target).
 Digits are tabular (all as wide as the widest one, glyph centred in it): a centred value keeps its position and width
 when its digits change ("11.1" and "14.8" take the same room).
 
-  python3 tools/gen_big_font.py ~/Arduino/libraries/lvgl/tests/src/test_files/fonts/Montserrat-VariableFont.ttf src/ui_font_big90.c
+  python3 tools/gen_big_font.py managed_components/lvgl__lvgl/tests/src/test_files/fonts/Montserrat-VariableFont.ttf main/ui/ui_font_big90.c
 """
 import sys
 from pathlib import Path

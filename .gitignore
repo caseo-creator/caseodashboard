@@ -1,9 +1,11 @@
 # PC preview build output
 tools/host_preview/out/
-# Arduino / editor files
+# ESP-IDF build output and generated configuration (dependencies.lock is kept: it pins the registry components)
 build/
-*.bin
-*.elf
+sdkconfig
+sdkconfig.old
+managed_components/
+# Editor files
 .vscode/
 .DS_Store
 # Tide source data (download from PANGAEA, see README)
