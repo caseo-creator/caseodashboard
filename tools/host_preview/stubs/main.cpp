@@ -76,7 +76,8 @@ int main() {
   }
   run(500);
   save("tides_shift.raw");
-  // Theme button (top bar child 6): one capture per palette.
+  // Theme button (top bar child 6): one capture of the wind page per palette.
+  lv_tileview_set_tile_by_index(tv, 0, 0, LV_ANIM_OFF);
   lv_obj_t *bar = lv_obj_get_child(scr, 0);
   lv_obj_t *pal = lv_obj_get_child(bar, 6);
   for (int k = 0; k < 3; k++) {

@@ -698,8 +698,21 @@ void updateArrows() {
 
 // A full-screen restyle is a heavy PSRAM burst that can leave the RGB panel shifted: the backlight is switched off
 // meanwhile, the screen is redrawn at once, the panel DMA is resynchronised, and the backlight comes back.
-void backlightOnTimer(lv_timer_t *) {
-  Lcd7bBoard::SetBacklight(true);
+// The backlight comes back on even if an I2C write to the expander fails: retried every 100 ms for 3 s.
+lv_timer_t *g_backlight_timer = nullptr;
+int g_backlight_tries = 0;
+
+void backlightOnTimer(lv_timer_t *t) {
+  // Only the enable bit: the brightness (PWM register) is unchanged, and chained expander writes without a pause
+  // can leave its outputs wrong (see Lcd7bBoard::StartupPrepare).
+  const bool ok = Lcd7bBoard::SetBacklight(true);
+  if (ok || ++g_backlight_tries >= 30) {
+    if (!ok) LV_LOG_WARN("backlight: expander write failed");
+    lv_timer_delete(t);
+    g_backlight_timer = nullptr;
+  } else {
+    lv_timer_set_period(t, 100);
+  }
 }
 
 void applyPalette() {
@@ -713,8 +726,10 @@ void applyPalette() {
   lv_obj_invalidate(lv_screen_active());
   lv_refr_now(nullptr);
   lvgl_port_panel_restart();
-  lv_timer_t *t = lv_timer_create(backlightOnTimer, 150, nullptr);
-  lv_timer_set_repeat_count(t, 1);
+  g_backlight_tries = 0;
+  if (g_backlight_timer == nullptr) g_backlight_timer = lv_timer_create(backlightOnTimer, 150, nullptr);
+  else lv_timer_set_period(g_backlight_timer, 150);
+  lv_timer_reset(g_backlight_timer);
 }
 
 void onTileChanged(lv_event_t *e) {

@@ -99,7 +99,8 @@ bool updateOutputBit(uint8_t bit, bool high) {
 
   const uint8_t updated = high ? static_cast<uint8_t>(g_output | (1u << bit))
                                : static_cast<uint8_t>(g_output & ~(1u << bit));
-  const bool ok = (updated == g_output) || writeOutputUnlocked(updated);
+  // Always written: the shadow can say "on" while the expander output is off (a failed write, an expander reset).
+  const bool ok = writeOutputUnlocked(updated);
 
   if (g_expander_mutex != nullptr) {
     xSemaphoreGive(g_expander_mutex);
@@ -276,11 +277,11 @@ int canRxHighPercentWithPulldown() {
 }  // namespace
 
 int EnsureCanRouting(int max_attempts) {
-  g_output = static_cast<uint8_t>(g_output | (1u << kBitUsbSel));
   int result = -1;
   for (int attempt = 1; attempt <= max_attempts; attempt++) {
     writeReg(kDirectionReg, kDirectionAllOut);
-    writeReg(kOutputReg, g_output);
+    // Through the locked shadow update: the UI task can switch the backlight bit at the same time.
+    updateOutputBit(kBitUsbSel, true);
     vTaskDelay(pdMS_TO_TICKS(20));
     // Transceiver RXD is push-pull high on an idle bus; some frames on a busy bus still leave it mostly high.
     if (canRxHighPercentWithPulldown() > 50) {

@@ -51,22 +51,31 @@ void buildHub(Dial &d) {
   lv_obj_remove_style_all(angles);
   lv_obj_set_size(angles, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(angles, LV_FLEX_FLOW_ROW);
-  lv_obj_set_style_pad_column(angles, 18, 0);
-  // Angles without a letter (the dial markers already say which is which), each one in a fixed width with the text
-  // centred: the row keeps its place when the digits change.
-  d.hub_top = lv_label_create(angles);
-  lv_obj_add_style(d.hub_top, &st_title, 0);
-  lv_label_set_text(d.hub_top, "888\xC2\xB0");
-  lv_obj_update_layout(d.hub_top);
-  const int32_t angle_w = lv_obj_get_width(d.hub_top);
-  lv_obj_set_width(d.hub_top, angle_w);
-  lv_obj_set_style_text_align(d.hub_top, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(d.hub_top, "---");
-  d.hub_bottom = lv_label_create(angles);
-  lv_obj_add_style(d.hub_bottom, &st_title, 0);
-  lv_obj_set_width(d.hub_bottom, angle_w);
-  lv_obj_set_style_text_align(d.hub_bottom, LV_TEXT_ALIGN_CENTER, 0);
-  lv_label_set_text(d.hub_bottom, "---");
+  lv_obj_set_style_pad_column(angles, 8, 0);
+  lv_obj_set_style_pad_bottom(angles, 4, 0);
+  // Angles without a letter (the dial markers already say which is which), each one in a pill tinted with its
+  // marker colour, in a fixed width with the text centred: the row keeps its place when the digits change.
+  int32_t angle_w = 0;
+  lv_obj_t **const slots[] = {&d.hub_top, &d.hub_bottom};
+  for (lv_obj_t **slot : slots) {
+    lv_obj_t *l = lv_label_create(angles);
+    lv_obj_add_style(l, &st_title, 0);
+    lv_obj_set_style_radius(l, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(l, LV_OPA_20, 0);
+    lv_obj_set_style_border_width(l, 2, 0);
+    lv_obj_set_style_border_opa(l, LV_OPA_60, 0);
+    lv_obj_set_style_pad_hor(l, 7, 0);
+    lv_obj_set_style_pad_ver(l, 3, 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    if (angle_w == 0) {
+      lv_label_set_text(l, "888\xC2\xB0");
+      lv_obj_update_layout(l);
+      angle_w = lv_obj_get_width(l);
+    }
+    lv_obj_set_width(l, angle_w);
+    lv_label_set_text(l, "---");
+    *slot = l;
+  }
   d.hub_value = lv_label_create(d.hub);
   lv_obj_add_style(d.hub_value, &st_big, 0);
   lv_label_set_text(d.hub_value, "--");
@@ -75,7 +84,7 @@ void buildHub(Dial &d) {
   lv_label_set_text(d.hub_unit, "");
 }
 
-// "40°" in the marker colour of that wind (0..180, either side).
+// "40°" in a pill of the marker colour of that wind (0..180, either side).
 void angleLine(lv_obj_t *label, bool ok, float angle, uint32_t color) {
   char line[24];
   if (ok) {
@@ -87,7 +96,10 @@ void angleLine(lv_obj_t *label, bool ok, float angle, uint32_t color) {
     strcpy(line, "---");
   }
   setText(label, line);
-  lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+  const lv_color_t c = lv_color_hex(color);
+  lv_obj_set_style_text_color(label, c, 0);
+  lv_obj_set_style_bg_color(label, c, 0);
+  lv_obj_set_style_border_color(label, c, 0);
 }
 
 void showPalette(Dial &d) {
