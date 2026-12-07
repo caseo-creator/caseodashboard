@@ -1,7 +1,7 @@
 # CaseoDashboard
 
 Sailing dashboard for a 7" ESP32-S3 touch screen, connected to the boat's **NMEA2000** network (instruments,
-GNSS) and listening to a **B&G Network** bus. Built for the sailing boat *Caséo*,
+GNSS) and to a **B&G Network** bus (pilot computer) through a small interface board. Built for the sailing boat *Caséo*,
 sailing between the Cotentin and the Channel Islands. The interface is in French.
 
 > 🇫🇷 Tableau de bord de voilier sur écran tactile 7" ESP32-S3 : cadran de vent,
@@ -65,11 +65,76 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
 - **NMEA2000**: board CAN H / L to the backbone (M12 A-coded connector: pin 2 NET-S +12 V, pin 3 NET-C 0 V,
   pin 4 NET-H, pin 5 NET-L, pin 1 shield). The CAN lines share GPIO19/20 with the native USB port: the firmware routes
   them to CAN with the USB/CAN switch (IO expander EXIO5).
-- **B&G Network** (optional): RS485 A1 / B1 terminals, 11000 baud 8O2 by default (Network Quad / Wind;
-  28800 for H2000 / H3000: set it on the debug page, or change `BGNET_BAUD` in `main/bus/bgnet.h`).
-  Transmit stage (wind transmission only, see the bus bridge) on GPIO6: non-inverting LM393 open-collector comparator, so TX polarity "Normale"
-  by default; set `BGNET_TX_INVERTED` to 1 in `main/bus/bgnet.h` for a transistor stage driven directly by GPIO6.
-- Optional buzzer for the alarms: set `LCD7B_BUZZER_GPIO` in `main/board/lcd7b_board.h`.
+- **B&G Network** (optional): through the interface board below, on the RS485 A1 / B1 terminals of the display
+  board. 11000 baud 8O2 by default (Network Quad / Wind; 28800 for H2000 / H3000: set it on the debug page, or
+  change `BGNET_BAUD` in `main/bus/bgnet.h`). Transmission (wind only, see the bus bridge) on GPIO6, through the
+  non-inverting stage of the interface board: TX polarity "Normale" by default; set `BGNET_TX_INVERTED` to 1 in
+  `main/bus/bgnet.h` for a transistor stage driven directly by GPIO6.
+
+### Interface board (CaseoDashExtension)
+
+![Interface board](hardware/Carte%20interfaces%20bg%20Nmea%20Can%20RS485.png)
+
+A small board between the boat's two networks and the display board, so that the display only sees signals it
+understands (CAN, RS485, 3.3 V GPIO) and is powered from the boat's 12 V. EasyEDA Pro project:
+`hardware/ProPrj_CaseoDashExtension_2026-12-07.epro`.
+
+```
+  boat side                         interface board                          display board (7B)
+
+  NMEA2000 ── M12 ── NET-H / NET-L ─────────────────────────────────────────► CAN H / CAN L
+                     NET-S / NET-C ──┐
+                                     ├─ diodes ─ jumpers ─ fuse ─ 7805 ──────► +5 V / GND
+  B&G Network ────── +12 V / GND ────┘
+     3-way           NET ◄─────────► LM393  comparator 1 (reception) ───────► RS485 A1 / B1
+     terminal                               comparator 2 (transmission) ◄─── GPIO6
+                                            references ◄─────────────────── +3V3
+```
+
+- **NMEA2000**: M12 A-coded panel connector (pin 1 shield, 2 NET-S +12 V, 3 NET-C 0 V, 4 NET-H, 5 NET-L). CAN H and
+  CAN L go straight to the terminal block and to the CAN terminals of the display board (its transceiver does the
+  rest).
+- **B&G Network**: single-wire open-collector bus (the NET line is pulled up by the network, devices pull it low), 3-way terminal
+  NET / +12 V / GND. The two comparators of an LM393 (U1, powered from 5 V) adapt it:
+  - **reception**: comparator 1 compares the NET line (R7 22 kΩ input, C2 100 pF filter) with a fixed threshold of
+    about 2.6 V taken from the network's own 12 V (R1 4.7 kΩ / R3 1.3 kΩ), with hysteresis (R8 220 kΩ). Its
+    open-collector output drives the RS485 A input of the display board, B being held at 3.3 V (R5 10 kΩ): the
+    on-board SP3485 then reads the B&G Network like an RS485 line, and is kept receive-only by the firmware (GPIO16
+    high), so it never drives anything;
+  - **transmission**: comparator 2 compares GPIO6 (pull-up R6 4.7 kΩ to 3.3 V) with a 1.65 V reference
+    (R2 / R4 4.7 kΩ): GPIO6 low pulls the NET line low through the open-collector output, GPIO6 high (idle UART)
+    releases it. Non-inverting, so the UART is not inverted.
+- **Power**: 12 V from the NMEA2000 backbone and / or from the B&G Network, each through a Schottky diode (D2, D3,
+  SS34), then a 500 mA resettable fuse (F1), an 18 V TVS diode (D1, SMBJ18A) and a K7805-1000R3 switching regulator
+  (U2, 12 V → 5 V, 1 A) that powers the display board through the +5 V / GND terminals. 3.3 V comes back from the
+  display board for the GPIO pull-up and the transmission reference.
+- **Jumpers** (U5, 2 × 5 pins, silkscreen next to it), one per pair, to choose for each installation:
+
+  | Jumper | Connects |
+  |---|---|
+  | 12V N2K | NMEA2000 12 V (NET-S, after D2) to the board supply |
+  | 12V BG | B&G Network 12 V (after D3) to the board supply |
+  | Shielding | M12 shield to the NMEA2000 0 V |
+  | GND N2K | NMEA2000 0 V (NET-C) to the board ground |
+  | GND BG | B&G Network ground to the board ground (needed for the reception threshold and the transmission) |
+
+- **Terminal block** to the display board: +5 V, GND, A, B, +3V3, GPIO, CAN H, CAN L.
+
+## First tests
+
+First validation on board (December 2026), with the B&G ACP2 pilot computer and the NMEA2000 backbone:
+
+| Test | Result |
+|---|---|
+| NMEA2000 reception: devices and PGNs listed on the debug page, values on the pages | ✅ works |
+| B&G Network reception from the ACP2 pilot computer (address 0x12): heading, locked heading, status / steering mode, rudder angle, alarms | ✅ works (11000 baud 8O2) |
+| B&G Network reception of the Network PILOT controller (address 0x51) | ❌ not decoded: its frames arrive with parity errors; only the pilot's acknowledgements (command 0xFD) are seen, so the pilot commands stay disabled |
+| NMEA2000 transmission (bridge: rudder, pilot, heading) | not tested yet |
+| B&G Network transmission (wind) | not tested yet |
+
+The transmissions are off at every start-up and are switched on from the debug pages: the NMEA2000 page shows the
+state of each PGN sent and the transmission errors, the B&G Network page the frames sent and the collisions
+(frames not read back intact).
 
 ## Building
 
