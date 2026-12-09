@@ -15,6 +15,9 @@
 #include "n2k_extra.h"
 #include "bgnet.h"
 #include "trip.h"
+#include "wind_history.h"
+#include "anchor.h"
+#include "net_link.h"
 
 extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_fr_36, ui_font_fr_48;  // ui_font_fr.c (tools/gen_fonts.py)
 
@@ -663,10 +666,10 @@ void setMarker(Marker &m, bool visible, float screen_angle) {
 // ---------------------------------------------------------------------------------------------------------------
 namespace {
 
-enum Page { kWind, kPilot, kTides, kTrip, kSettings, kPageCount };
+enum Page { kWind, kTrend, kPerf, kPilot, kAnchor, kTides, kTrip, kSettings, kPageCount };
 constexpr int kDebugPage = kPageCount;  // bus debug pages, tile (kSettings, 1): reached from the settings page only
 // The debug tile holds the NMEA2000 and the B&G Network pages, one of them hidden.
-lv_obj_t *g_debug_view[2] = {};
+lv_obj_t *g_debug_view[kDebugViewCount] = {};
 DebugPage g_debug_page = DebugPage::kN2k;
 const char *const kTitle = "Cas\xC3\xA9o";  // same title on every page
 
@@ -743,7 +746,8 @@ void onTileChanged(lv_event_t *e) {
   if (g_page == kSettings) settingsShow();
   if (g_page == kDebugPage) {
     if (g_debug_page == DebugPage::kN2k) n2kDebugShow();
-    else bgnetShow();
+    else if (g_debug_page == DebugPage::kBgNet) bgnetShow();
+    else netShow();
   }
 }
 
@@ -1043,12 +1047,16 @@ void refreshTimer(lv_timer_t *) {
   else readN2k(g_data);
   switch (g_page) {  // only the visible page is refreshed
     case kWind: windRefresh(); break;
+    case kTrend: trendRefresh(); break;
+    case kPerf: perfRefresh(); break;
     case kPilot: pilotRefresh(); break;
+    case kAnchor: anchorRefresh(); break;
     case kTrip: tripRefresh(); break;
     case kTides: tidesRefresh(); break;
     case kDebugPage:
       if (g_debug_page == DebugPage::kN2k) n2kDebugRefresh();
-      else bgnetRefresh();
+      else if (g_debug_page == DebugPage::kBgNet) bgnetRefresh();
+      else netRefresh();
       break;
     default: break;
   }
@@ -1056,6 +1064,17 @@ void refreshTimer(lv_timer_t *) {
     time_t utc = 0;
     const bool utc_ok = nowUtc(&utc);
     tripUpdate(g_data, millis(), utc_ok, utc);  // every page: the trip is followed in the background
+    windHistoryUpdate(g_data, millis());       // and the wind history (trend and performance pages)
+  }
+  {
+    // Anchor watch, in the background; an alarm brings its page up. The WiFi radio only runs for it: anchor page,
+    // watch armed, or network settings view.
+    const AnchorState before = anchorStatus().state;
+    anchorUpdate(g_data, millis());
+    const AnchorState now = anchorStatus().state;
+    if (now == AnchorState::Alarm && before != AnchorState::Alarm) goToPage(kAnchor);
+    Net_SetWanted(now != AnchorState::Off || g_page == kAnchor ||
+                  (g_page == kDebugPage && g_debug_page == DebugPage::kNet));
   }
   refreshLed();
   refreshClock();
@@ -1065,7 +1084,7 @@ void refreshTimer(lv_timer_t *) {
 
 void showDebugPage(DebugPage page) {
   g_debug_page = page;
-  for (int i = 0; i < 2; i++) lv_obj_set_hidden(g_debug_view[i], i != (int)page);
+  for (int i = 0; i < kDebugViewCount; i++) lv_obj_set_hidden(g_debug_view[i], i != (int)page);
   lv_tileview_set_tile_by_index(g_tiles, kSettings, 1, LV_ANIM_ON);
 }
 void showSettingsPage() { lv_tileview_set_tile_by_index(g_tiles, kSettings, 0, LV_ANIM_ON); }
@@ -1077,6 +1096,7 @@ using namespace ui;
 void Ui_Init() {
   initFonts();
   tripInit();
+  anchorInit();
   settingsLoad();
   g_palette = g_settings.palette;
   settingsApply();
@@ -1110,13 +1130,16 @@ void Ui_Init() {
     lv_obj_set_scrollable(tiles[i], false);
   }
   windBuild(tiles[kWind]);
+  trendBuild(tiles[kTrend]);
+  perfBuild(tiles[kPerf]);
   pilotBuild(tiles[kPilot]);
+  anchorBuild(tiles[kAnchor]);
   tidesBuild(tiles[kTides]);
   tripBuild(tiles[kTrip]);
   settingsBuild(tiles[kSettings]);
   lv_obj_t *debug_tile = lv_tileview_add_tile(g_tiles, kSettings, 1, LV_DIR_NONE);
   lv_obj_set_scrollable(debug_tile, false);
-  for (int i = 0; i < 2; i++) {
+  for (int i = 0; i < kDebugViewCount; i++) {
     g_debug_view[i] = lv_obj_create(debug_tile);
     lv_obj_remove_style_all(g_debug_view[i]);
     lv_obj_set_size(g_debug_view[i], LV_PCT(100), LV_PCT(100));
@@ -1124,7 +1147,9 @@ void Ui_Init() {
   }
   n2kDebugBuild(g_debug_view[(int)DebugPage::kN2k]);
   bgnetBuild(g_debug_view[(int)DebugPage::kBgNet]);
+  netBuild(g_debug_view[(int)DebugPage::kNet]);
   lv_obj_set_hidden(g_debug_view[(int)DebugPage::kBgNet], true);
+  lv_obj_set_hidden(g_debug_view[(int)DebugPage::kNet], true);
 
   lv_screen_load(scr);
   lv_obj_update_layout(scr);

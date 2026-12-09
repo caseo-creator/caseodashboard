@@ -7,6 +7,11 @@
 
 #include "sys_time.h"
 #include <lvgl.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#else
+#define EXT_RAM_BSS_ATTR
+#endif
 #include <time.h>
 #include "bgnet.h"
 
@@ -160,6 +165,12 @@ void slideInit(lv_obj_t *tileview);
 void pilotRefresh();
 void windBuild(lv_obj_t *tile);
 void windRefresh();
+void trendBuild(lv_obj_t *tile);
+void trendRefresh();
+void perfBuild(lv_obj_t *tile);
+void perfRefresh();
+void anchorBuild(lv_obj_t *tile);
+void anchorRefresh();
 void tripBuild(lv_obj_t *tile);
 void tripRefresh();
 void settingsBuild(lv_obj_t *tile);
@@ -171,7 +182,12 @@ void bgnetRefresh();
 void n2kDebugBuild(lv_obj_t *tile);
 void n2kDebugShow();
 void n2kDebugRefresh();
-enum class DebugPage { kN2k, kBgNet };
+// Network settings view (ui_page_net.cpp), on the same tile.
+void netBuild(lv_obj_t *tile);
+void netShow();
+void netRefresh();
+enum class DebugPage { kN2k, kBgNet, kNet };
+constexpr int kDebugViewCount = 3;
 void showDebugPage(DebugPage page);
 void showSettingsPage();
 

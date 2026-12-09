@@ -5,7 +5,8 @@
 // UI built from native LVGL 9 widgets (ui/ui_core.cpp, ui/ui_page_*.cpp): wind dial, autopilot, tides, trip
 // statistics, settings; three themes (dark, sun, red night).
 // Console on the UART USB-C port (115200 baud): the native USB pins are used by the CAN bus.
-// Settings are kept in the "Units_Space" NVS namespace, the last trip in "Trip", the B&G line settings in "BgNet".
+// Settings are kept in the "Units_Space" NVS namespace, the last trip in "Trip", the B&G line settings in "BgNet",
+// the anchor watch in "Anchor", the WiFi and alert keys in "Net".
 // ====================================================================================================================
 
 #include <stdio.h>
@@ -41,6 +42,7 @@
 #include "n2k_extra.h"
 #include "n2k_stats.h"
 #include "bus_bridge.h"
+#include "net_link.h"
 
 namespace {
 
@@ -77,6 +79,8 @@ void start() {
   if (!Lcd7bBoard::StartBeeperTask(1, 1, 2048)) {  // alarm beeps (needs LCD7B_BUZZER_GPIO, see lcd7b_board.h)
     ESP_LOGE(kTag, "beeper task creation failed");
   }
+
+  Net_Init();  // WiFi off until the anchor watch needs it (before Ui_Init: the watch may be restored armed)
 
   lvgl_port_lock(-1);
   Ui_Init();

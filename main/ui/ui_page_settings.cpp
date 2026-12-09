@@ -157,9 +157,11 @@ void settingsBuild(lv_obj_t *tile) {
   lv_obj_t *diag_title = lv_label_create(diag);
   lv_obj_add_style(diag_title, &st_title, 0);
   lv_obj_set_width(diag_title, LV_PCT(100));
-  lv_label_set_text(diag_title, "Diagnostic des bus");
+  lv_label_set_text(diag_title, "Bus et r\xC3\xA9seau");
   debugLink(diag, "NMEA2000", DebugPage::kN2k);
   debugLink(diag, "B&G Network", DebugPage::kBgNet);
+  lv_obj_t *net = debugLink(diag, "R\xC3\xA9seau et alertes", DebugPage::kNet);
+  lv_obj_set_width(net, LV_PCT(100));
 
   lv_obj_t *right = makePanel(tile);
   lv_obj_set_size(right, 484, 512);

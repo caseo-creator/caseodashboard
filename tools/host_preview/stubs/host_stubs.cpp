@@ -1,3 +1,4 @@
+#include <string.h>
 #include <stdint.h>
 #include <stdio.h>
 #include "sys_time.h"
@@ -101,3 +102,25 @@ void N2kStats_Get(N2kStats *s) {  // plausible bus: GNSS, wind, depth / speed, a
                           129540, 130306, 130310, 130312, 65311};
   for (uint32_t p : pgn) s->pgns[s->pgn_count++] = {p, m / 10, g_host_ms};
 }
+
+// WiFi link and phone alerts (net_link.h): connected, keys set.
+#include "net_link.h"
+void Net_Init() {}
+void Net_SetWanted(bool) {}
+void Net_GetStatus(NetStatus *s) {
+  *s = {};
+  s->state = kNetConnected;
+  strcpy(s->ssid, "Caseo-4G");
+  strcpy(s->ip, "192.168.43.17");
+  s->rssi = -58;
+  s->pushover_cfg = s->sentinel_cfg = true;
+  strcpy(s->last, "Pushover : envoy\xC3\xA9");
+}
+void Net_SetWifi(const char *, const char *) {}
+void Net_StartScan() {}
+int Net_ScanResults(char (*)[33], int) { return 0; }
+void Net_AlarmRaise(const char *, const char *, const char *) {}
+void Net_AlarmCancel() {}
+void Net_Notify(const char *, const char *) {}
+void Net_Test() {}
+void Net_SentinelSet(bool) {}
