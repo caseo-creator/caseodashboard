@@ -21,12 +21,17 @@ uint32_t s_confirm_until = 0;  // "Lever l'ancre": second tap expected before th
 uint32_t s_plot_ms = 0;
 uint32_t s_track_version = UINT32_MAX;
 
+// Ring spacing: 1, 2, 2.5 or 5 x 10^k metres, giving at most 4 rings whatever the distance (a watch restored far
+// from the boat, e.g. after switching to demo mode, can put it hundreds of km away: fixed steps then meant
+// hundreds of rings and labels per frame, and seconds per refresh).
 float niceStep(float v) {
-  static const float kSteps[] = {5, 10, 20, 25, 50, 100, 200, 250, 500};
-  for (float s : kSteps) {
-    if (v / s <= 4.0f) return s;
+  if (!(v > 0) || !isfinite(v)) return 10;
+  const float decade = powf(10.0f, floorf(log10f(v / 4.0f)));
+  static const float kMul[] = {1, 2, 2.5f, 5, 10};
+  for (float m : kMul) {
+    if (v / (m * decade) <= 4.0f) return fmaxf(m * decade, 5.0f);
   }
-  return 1000;
+  return 10 * decade;
 }
 
 void onPlotDraw(lv_event_t *e) {
@@ -65,10 +70,11 @@ void onPlotDraw(lv_event_t *e) {
   a.color = lv_color_hex(pal.border);
   a.center.x = (int32_t)cx;
   a.center.y = (int32_t)cy;
-  for (float r = step; r < view * 1.0f; r += step) {
+  for (float r = step; r < view && r < 5 * step; r += step) {
     a.radius = (uint16_t)lroundf(r * k);  // circles drawn round in pixels: close enough for the scale rings
     lv_draw_arc(layer, &a);
-    snprintf(buf, sizeof(buf), "%.0f m", r);
+    if (r >= 10000) snprintf(buf, sizeof(buf), "%.0f km", r / 1000);
+    else snprintf(buf, sizeof(buf), "%.0f m", r);
     t.text = buf;
     t.text_local = 1;
     lv_area_t ta = {(int32_t)cx + 4, (int32_t)Y(r) + 2, (int32_t)cx + 80, (int32_t)Y(r) + 22};
@@ -109,12 +115,18 @@ void onPlotDraw(lv_event_t *e) {
   // Track, oldest first.
   if (armed && anchorTrackCount() > 1) {
     EXT_RAM_BSS_ATTR static lv_point_precise_t pts[kAnchorTrackLen];
-    const int n = anchorTrackCount();
-    for (int i = 0; i < n; i++) {
+    // Points closer than 2 px to the last kept one are skipped: the plot is rendered in 16-line bands and
+    // every band walks the whole polyline, so a 4 h track at anchor (mostly overlapping) cost a lot.
+    const int total = anchorTrackCount();
+    int n = 0;
+    for (int i = 0; i < total; i++) {
       float e, no;
-      anchorTrackGet(n - 1 - i, &e, &no);
-      pts[i].x = X(e);
-      pts[i].y = Y(no);
+      anchorTrackGet(total - 1 - i, &e, &no);
+      const float px = X(e), py = Y(no);
+      if (n > 0 && i < total - 1 && fabsf(px - pts[n - 1].x) < 2 && fabsf(py - pts[n - 1].y) < 2) continue;
+      pts[n].x = px;
+      pts[n].y = py;
+      n++;
     }
     lv_draw_line_dsc_init(&l);
     l.color = lv_color_hex(pal.twa);
@@ -345,9 +357,8 @@ void anchorRefresh() {
   } else if (!ns.sentinel_cfg) {
     snprintf(buf + n, sizeof(buf) - n, " \xC2\xB7 sans sentinelle");
   }
-  if (g_demo) strcpy(buf, "D\xC3\xA9mo : aucune alerte envoy\xC3\xA9" "e");
   setText(s_net, buf);
-  lv_obj_set_style_text_color(s_net, lv_color_hex(problem && !g_demo ? pal.port : pal.muted), 0);
+  lv_obj_set_style_text_color(s_net, lv_color_hex(problem ? pal.port : pal.muted), 0);
 
   // Buttons
   const bool confirm = armed && (int32_t)(now - s_confirm_until) < 0;

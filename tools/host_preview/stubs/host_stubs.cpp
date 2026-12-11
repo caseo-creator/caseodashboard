@@ -124,3 +124,10 @@ void Net_AlarmCancel() {}
 void Net_Notify(const char *, const char *) {}
 void Net_Test() {}
 void Net_SentinelSet(bool) {}
+
+// Anchor web page (anchor_web.h): no web server on the host.
+#include "anchor_web.h"
+void AnchorWeb_Init() {}
+void AnchorWeb_SetInfo(const AnchorWebInfo &) {}
+void AnchorWeb_SetTrack(int, bool (*)(int, float *, float *)) {}
+void AnchorWeb_Register(void *) {}

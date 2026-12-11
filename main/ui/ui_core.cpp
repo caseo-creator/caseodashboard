@@ -18,6 +18,7 @@
 #include "wind_history.h"
 #include "anchor.h"
 #include "net_link.h"
+#include "anchor_web.h"
 
 extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_fr_36, ui_font_fr_48;  // ui_font_fr.c (tools/gen_fonts.py)
 
@@ -687,6 +688,43 @@ lv_obj_t *g_zone = nullptr;
 int g_clock_minute = -2;
 int g_page = kWind;
 
+// Snapshot for the anchor web page (anchor_web.h), once a second; the track only when it changed.
+void publishAnchorWeb() {
+  static uint32_t due = 0, track_version = UINT32_MAX;
+  const uint32_t t = millis();
+  if ((int32_t)(t - due) < 0) return;
+  due = t + 1000;
+  const AnchorStatus &a = anchorStatus();
+  const Data &d = g_data;
+  AnchorWebInfo i = {};
+  i.state = a.state == AnchorState::Off ? 0 : a.state == AnchorState::Armed ? 1 : 2;
+  i.silenced = a.silenced;
+  i.gps_lost = a.gps_lost;
+  i.pos_ok = d.lat_ok && d.lon_ok;
+  i.demo = g_demo;
+  i.lat = a.lat;
+  i.lon = a.lon;
+  i.boat_lat = d.lat;
+  i.boat_lon = d.lon;
+  i.radius_m = a.radius_m;
+  i.dist_m = a.dist_m;
+  i.bearing = a.bearing;
+  i.max_dist_m = a.max_dist_m;
+  i.armed_s = a.armed_ms != 0 ? (t - a.armed_ms) / 1000 : UINT32_MAX;
+  i.tws = d.tws_ok ? d.tws : NAN;
+  i.twd = d.tws_ok && d.twa_ok && d.hdg_ok ? fmodf(d.hdg + d.twa + 360.0f, 360.0f) : NAN;
+  i.aws = d.aws_ok ? d.aws : NAN;
+  i.depth = d.depth_ok ? d.depth : NAN;
+  i.sog = d.sog_ok ? d.sog : NAN;
+  i.cog = d.cog_ok ? d.cog : NAN;
+  i.hdg = d.hdg_ok ? d.hdg : NAN;
+  AnchorWeb_SetInfo(i);
+  if (anchorTrackVersion() != track_version) {
+    track_version = anchorTrackVersion();
+    AnchorWeb_SetTrack(anchorTrackCount(), anchorTrackGet);
+  }
+}
+
 void updateSourceLabel() {
   lv_label_set_text(g_source_label, g_demo ? "DÉMO" : "");
   lv_obj_set_style_text_color(g_source_label, lv_color_hex(palette().twa), 0);
@@ -1075,6 +1113,10 @@ void refreshTimer(lv_timer_t *) {
     if (now == AnchorState::Alarm && before != AnchorState::Alarm) goToPage(kAnchor);
     Net_SetWanted(now != AnchorState::Off || g_page == kAnchor ||
                   (g_page == kDebugPage && g_debug_page == DebugPage::kNet));
+    // healthchecks.io sentinel: only while the watch is armed AND its page is shown (paused on leaving the page, so
+    // the board can be switched off from another page without a "board down" alert). Demo included, to try it.
+    Net_SentinelSet(now != AnchorState::Off && g_page == kAnchor);
+    publishAnchorWeb();
   }
   refreshLed();
   refreshClock();
@@ -1096,8 +1138,8 @@ using namespace ui;
 void Ui_Init() {
   initFonts();
   tripInit();
-  anchorInit();
   settingsLoad();
+  anchorInit();  // after settingsLoad: needs the demo flag
   g_palette = g_settings.palette;
   settingsApply();
   initStyles();

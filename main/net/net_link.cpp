@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "anchor_web.h"
 #include "esp_attr.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -39,6 +40,7 @@ struct Config {
   char ssid[33], pass[65];
   char po_user[40], po_token[40];
   char hc_uuid[40], hc_key[48];
+  char pub_url[96];  // optional address of the board from outside (port forwarding...), for the links
 };
 Config g_cfg = {};
 
@@ -56,6 +58,7 @@ enum SentinelState : uint8_t { kHcPaused, kHcResumed };
 bool g_hc_want = false;
 SentinelState g_hc_state = kHcPaused;
 uint32_t g_ping_due_ms = 0;
+uint32_t g_hc_retry_ms = 0;  // resume / pause retried after a transport failure
 
 SemaphoreHandle_t g_lock = nullptr;
 NetStatus g_status = {};
@@ -113,7 +116,23 @@ void saveStr(const char *key, const char *value) {
 }
 
 bool pushoverCfg() { return g_cfg.po_user[0] && g_cfg.po_token[0]; }
-bool sentinelCfg() { return g_cfg.hc_uuid[0] && g_cfg.hc_key[0]; }
+// healthchecks.io: the check UUID (8-4-4-4-12) and a project API key, 32 characters (the API answers "missing api
+// key" for any other length).
+bool validHcUuid(const char *v) {
+  if (strlen(v) != 36) return false;
+  for (int i = 0; i < 36; i++) {
+    const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+    if (dash ? v[i] != '-' : !isxdigit((unsigned char)v[i])) return false;
+  }
+  return true;
+}
+bool validHcKey(const char *v) {
+  if (strlen(v) != 32) return false;
+  for (const char *p = v; *p; p++)
+    if (!isalnum((unsigned char)*p) && *p != '_' && *p != '-') return false;
+  return true;
+}
+bool sentinelCfg() { return validHcUuid(g_cfg.hc_uuid) && validHcKey(g_cfg.hc_key); }
 
 void enqueue(const Req &r) {
   Lock l;
@@ -154,39 +173,166 @@ void urlEncode(char *out, size_t cap, const char *in) {
   out[o] = '\0';
 }
 
-// Returns the HTTP status, or -1 when the request could not be made.
+// Last request's transport error and the start of its response body (for error reports).
+esp_err_t g_http_err = ESP_OK;
+EXT_RAM_BSS_ATTR char g_http_resp[256];
+size_t g_http_resp_len = 0;
+
+esp_err_t onHttpEvent(esp_http_client_event_t *e) {
+  if (e->event_id == HTTP_EVENT_ON_DATA && e->data_len > 0) {
+    size_t n = (size_t)e->data_len;
+    if (n > sizeof(g_http_resp) - 1 - g_http_resp_len) n = sizeof(g_http_resp) - 1 - g_http_resp_len;
+    memcpy(g_http_resp + g_http_resp_len, e->data, n);
+    g_http_resp_len += n;
+    g_http_resp[g_http_resp_len] = '\0';
+  }
+  return ESP_OK;
+}
+
+// Returns the HTTP status, or -1 when the request could not be made (g_http_err says why).
 int httpRequest(esp_http_client_method_t method, const char *url, const char *body, const char *api_key) {
+  g_http_resp_len = 0;
+  g_http_resp[0] = '\0';
   esp_http_client_config_t c = {};
   c.url = url;
   c.method = method;
   c.timeout_ms = 15000;
   c.crt_bundle_attach = esp_crt_bundle_attach;
+  c.event_handler = onHttpEvent;
+  c.max_authorization_retries = -1;  // a 401 is returned as such (otherwise the client fails with NOT_SUPPORTED)
   esp_http_client_handle_t h = esp_http_client_init(&c);
-  if (h == nullptr) return -1;
-  if (body != nullptr) {
+  if (h == nullptr) {
+    g_http_err = ESP_ERR_NO_MEM;
+    return -1;
+  }
+  char json[80];
+  if (api_key != nullptr) {  // healthchecks.io API: the key in the header and in a JSON body (the header alone
+                             // was answered "missing api key")
+    snprintf(json, sizeof(json), "{\"api_key\":\"%s\"}", api_key);
+    esp_http_client_set_header(h, "X-Api-Key", api_key);
+    esp_http_client_set_header(h, "Content-Type", "application/json");
+    esp_http_client_set_post_field(h, json, (int)strlen(json));
+  } else if (body != nullptr) {
     esp_http_client_set_header(h, "Content-Type", "application/x-www-form-urlencoded");
     esp_http_client_set_post_field(h, body, (int)strlen(body));
   }
-  if (api_key != nullptr) esp_http_client_set_header(h, "X-Api-Key", api_key);
   const esp_err_t err = esp_http_client_perform(h);
-  const int status = err == ESP_OK ? esp_http_client_get_status_code(h) : -1;
+  g_http_err = err;
+  // A 401 ends in an error from the client's auth handling, but the status is there.
+  int status = esp_http_client_get_status_code(h);
+  if (err != ESP_OK && (status < 400 || status >= 500)) status = -1;
   esp_http_client_cleanup(h);
-  if (err != ESP_OK) ESP_LOGW(kTag, "request failed: %s", esp_err_to_name(err));
+  if (status < 0) {
+    ESP_LOGW(kTag, "request failed: %s (internal RAM free %u)", esp_err_to_name(err),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  } else if (status != 200) {
+    ESP_LOGW(kTag, "HTTP %d: %s", status, g_http_resp);
+  }
   return status;
+}
+
+// First message of a Pushover error reply ({"errors":["..."]}), or the raw start of the body.
+void pushoverError(char *out, size_t size) {
+  const char *p = strstr(g_http_resp, "\"errors\":[\"");
+  const char *src = p ? p + 11 : g_http_resp;
+  size_t o = 0;
+  while (src[o] && src[o] != '"' && o + 1 < size) {
+    out[o] = src[o];
+    ++o;
+  }
+  out[o] = '\0';
+}
+
+// Links to the anchor page for the messages: local address (boat network) and public address (when set).
+// Public IPv4 of the boat's internet link, asked to api.ipify.org before a message; kept 10 minutes.
+// "" when unknown. Reachable only if the boat router forwards a port to the board (not behind a 4G carrier NAT).
+bool publicIp(char *out, size_t cap) {
+  static char cached[16] = "";
+  static uint32_t when = 0;
+  const uint32_t now = millis();
+  if (!cached[0] || now - when > 600000) {
+    const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr);
+    char v[16] = "";
+    int dots = 0;
+    size_t n = 0;
+    for (const char *p = g_http_resp; status == 200 && *p && *p != '\n' && *p != '\r'; p++) {
+      if (!(isdigit((unsigned char)*p) || *p == '.') || n + 1 >= sizeof(v)) {
+        n = 0;
+        break;
+      }
+      dots += *p == '.';
+      v[n++] = *p;
+    }
+    v[n] = '\0';
+    if (n >= 7 && dots == 3) {
+      copyStr(cached, sizeof(cached), v);
+      when = now;
+    } else if (status != 200) {
+      ESP_LOGW(kTag, "public IP: %d", status);
+    }
+  }
+  copyStr(out, cap, cached);
+  return cached[0] != '\0';
+}
+
+// Public link: the address set on the web page ("{ip}" is replaced by the public IP, e.g. http://{ip}:8080),
+// else http://<public IP>.
+void publicBase(const Config &cfg, char *out, size_t cap) {
+  out[0] = '\0';
+  char pip[16] = "";
+  const char *tag = strstr(cfg.pub_url, "{ip}");
+  if (cfg.pub_url[0] && tag == nullptr) {
+    copyStr(out, cap, cfg.pub_url);
+  } else if (publicIp(pip, sizeof(pip))) {
+    if (tag == nullptr) snprintf(out, cap, "http://%s", pip);
+    else snprintf(out, cap, "%.*s%s%s", (int)(tag - cfg.pub_url), cfg.pub_url, pip, tag + 4);
+  }
+}
+
+void anchorPageLinks(const Config &cfg, const char *ip, char *out, size_t cap) {
+  int n = 0;
+  out[0] = '\0';
+  if (ip[0]) n = snprintf(out, cap, "\n<a href=\"http://%s/mouillage\">Suivi du mouillage (r\xC3\xA9seau local)</a>", ip);
+  char base[128];
+  publicBase(cfg, base, sizeof(base));
+  if (base[0] && n >= 0 && (size_t)n < cap) {
+    const size_t l = strlen(base);
+    snprintf(out + n, cap - n, "\n<a href=\"%s%smouillage\">Suivi du mouillage (internet)</a>", base,
+             base[l - 1] == '/' ? "" : "/");
+  }
+}
+
+// Message text for html=1: & < > escaped, then the links to the anchor page.
+void htmlMessage(char *out, size_t cap, const char *msg, const char *links) {
+  size_t o = 0;
+  for (const char *p = msg; *p && o + 6 < cap; p++) {
+    const char *e = *p == '&' ? "&amp;" : *p == '<' ? "&lt;" : *p == '>' ? "&gt;" : nullptr;
+    if (e != nullptr) {
+      memcpy(out + o, e, strlen(e));
+      o += strlen(e);
+    } else {
+      out[o++] = *p;
+    }
+  }
+  out[o] = '\0';
+  snprintf(out + o, cap - o, "%s", links);
 }
 
 bool sendPushover(const Req &r) {
   Config cfg;
+  char ip[16];
   {
     Lock l;
     cfg = g_cfg;
+    copyStr(ip, sizeof(ip), g_status.ip);
   }
   if (!cfg.po_user[0] || !cfg.po_token[0]) {
     setLast("%s", "Pushover non configur\xC3\xA9");
     return true;  // nothing to do: dropped
   }
-  EXT_RAM_BSS_ATTR static char body[900];
-  char title[160], msg[600], url[300];
+  EXT_RAM_BSS_ATTR static char body[2600];
+  EXT_RAM_BSS_ATTR static char msg[1800];
+  char title[160], url[300], link[300], html[560];
   int status;
   if (r.type == kReqCancel) {
     char u[120];
@@ -195,10 +341,12 @@ bool sendPushover(const Req &r) {
     status = httpRequest(HTTP_METHOD_POST, u, body, nullptr);
   } else {
     urlEncode(title, sizeof(title), r.title);
-    urlEncode(msg, sizeof(msg), r.msg);
+    anchorPageLinks(cfg, ip, link, sizeof(link));
+    htmlMessage(html, sizeof(html), r.msg, link);
+    urlEncode(msg, sizeof(msg), html);
     urlEncode(url, sizeof(url), r.url);
-    const int n = snprintf(body, sizeof(body), "token=%s&user=%s&title=%s&message=%s", cfg.po_token, cfg.po_user,
-                           title, msg);
+    const int n = snprintf(body, sizeof(body), "token=%s&user=%s&title=%s&message=%s&html=1", cfg.po_token,
+                           cfg.po_user, title, msg);
     if (r.url[0]) snprintf(body + n, sizeof(body) - n, "&url=%s&url_title=Position", url);
     const size_t len = strlen(body);
     if (r.type == kReqAlarm) {  // repeated every 60 s for up to 3 h, until acknowledged on the phone or cancelled
@@ -208,9 +356,17 @@ bool sendPushover(const Req &r) {
     }
     status = httpRequest(HTTP_METHOD_POST, "https://api.pushover.net/1/messages.json", body, nullptr);
   }
-  if (status < 0) return false;  // no link: retried
-  if (status == 200) setLast("Pushover : %s", r.type == kReqCancel ? "alarme arr\xC3\xAAt\xC3\xA9" "e" : "envoy\xC3\xA9");
-  else setLast("Pushover : erreur HTTP %d", status);
+  if (status < 0) {  // no link to the server: retried
+    setLast("Pushover : pas de r\xC3\xA9ponse (%s), nouvel essai", esp_err_to_name(g_http_err));
+    return false;
+  }
+  if (status == 200) {
+    setLast("Pushover : %s", r.type == kReqCancel ? "alarme arr\xC3\xAAt\xC3\xA9" "e" : "envoy\xC3\xA9");
+  } else {
+    char why[120];
+    pushoverError(why, sizeof(why));
+    setLast("Pushover : erreur %d %s", status, why);
+  }
   return status < 500;  // 4xx (bad key...): dropped; 5xx: retried
 }
 
@@ -224,16 +380,28 @@ void sentinelStep(uint32_t now) {
     state = g_hc_state;
     cfg = g_cfg;
   }
-  if (!cfg.hc_uuid[0] || !cfg.hc_key[0]) return;
+  if (!validHcUuid(cfg.hc_uuid) || !validHcKey(cfg.hc_key)) {
+    static bool logged = false;
+    if (want && !logged)
+      ESP_LOGW(kTag, "sentinel wanted but not configured (uuid length %u, key length %u)",
+               (unsigned)strlen(cfg.hc_uuid), (unsigned)strlen(cfg.hc_key));
+    logged = want;
+    return;
+  }
   char url[160];
-  if (want != (state == kHcResumed)) {  // healthchecks.io v3: a paused check ignores pings until resumed
+  if (want != (state == kHcResumed)) {  // healthchecks.io v3 API; a ping also resumes a paused check
     snprintf(url, sizeof(url), "https://healthchecks.io/api/v3/checks/%s/%s", cfg.hc_uuid, want ? "resume" : "pause");
-    const int status = httpRequest(HTTP_METHOD_POST, url, "", cfg.hc_key);
-    if (status < 0) return;
+    if ((int32_t)(now - g_hc_retry_ms) < 0) return;
+    const int status = httpRequest(HTTP_METHOD_POST, url, nullptr, cfg.hc_key);
+    ESP_LOGI(kTag, "sentinel %s: %d %s", want ? "resume" : "pause", status, g_http_resp);
+    if (status < 0) {  // no answer: retried in 30 s
+      g_hc_retry_ms = now + 30000;
+      return;
+    }
     Lock l;
+    g_ping_due_ms = now;  // first ping right away (a ping also resumes a paused check)
     if (status == 200) {
       g_hc_state = want ? kHcResumed : kHcPaused;
-      g_ping_due_ms = now;
       snprintf(g_status.last, sizeof(g_status.last), "Sentinelle %s", want ? "active" : "en pause");
     } else {
       snprintf(g_status.last, sizeof(g_status.last), "Sentinelle : erreur HTTP %d", status);
@@ -245,8 +413,10 @@ void sentinelStep(uint32_t now) {
   g_ping_due_ms = now + kPingMs;
   snprintf(url, sizeof(url), "https://hc-ping.com/%s", cfg.hc_uuid);
   const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr);
+  ESP_LOGI(kTag, "sentinel ping: %d %s", status, g_http_resp);
   Lock l;
   g_status.sentinel_ok = status == 200;
+  if (status != 200) snprintf(g_status.last, sizeof(g_status.last), "Sentinelle : ping refus\xC3\xA9 (%d)", status);
   if (status == 200) g_status.ping_ms = now;
 }
 
@@ -270,7 +440,12 @@ esp_err_t sendPage(httpd_req_t *req, const char *note) {
   masked(b, sizeof(b), cfg.po_token);
   masked(c, sizeof(c), cfg.hc_uuid);
   masked(d, sizeof(d), cfg.hc_key);
-  EXT_RAM_BSS_ATTR static char html[3000];
+  if (cfg.hc_uuid[0] && !validHcUuid(cfg.hc_uuid)) snprintf(c, sizeof(c), "<b>invalide</b>, &agrave; ressaisir");
+  if (cfg.hc_key[0] && !validHcKey(cfg.hc_key))
+    snprintf(d, sizeof(d), "<b>invalide</b> (%u car. au lieu de 32)", (unsigned)strlen(cfg.hc_key));
+  char e[110];
+  snprintf(e, sizeof(e), "%s", cfg.pub_url[0] ? cfg.pub_url : "automatique");
+  EXT_RAM_BSS_ATTR static char html[3600];
   snprintf(html, sizeof(html),
            "<!DOCTYPE html><html lang=fr><head><meta charset=utf-8>"
            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Ca&eacute;o - alertes</title>"
@@ -278,17 +453,22 @@ esp_err_t sendPage(httpd_req_t *req, const char *note) {
            "input{width:100%%;padding:10px;font-size:16px;margin:4px 0 12px;box-sizing:border-box}"
            "button{padding:12px 18px;font-size:16px;margin-right:8px}small{color:#9ab}.n{color:#6d6}</style></head>"
            "<body><h2>Ca&eacute;o &mdash; alertes de mouillage</h2><p class=n>%s</p>"
+           "<p><a style='color:#7cc4ff' href=/mouillage>Suivi du mouillage</a></p>"
            "<form method=post action=/save>"
            "<h3>Pushover</h3><small>User key : %s</small><input name=po_user autocomplete=off>"
            "<small>API token de l'application : %s</small><input name=po_token autocomplete=off>"
            "<h3>healthchecks.io (sentinelle)</h3><small>URL de ping ou UUID du contr&ocirc;le : %s</small>"
            "<input name=hc_uuid autocomplete=off>"
            "<small>Cl&eacute; API du projet (lecture-&eacute;criture) : %s</small><input name=hc_key autocomplete=off>"
+           "<h3>Suivi &agrave; distance</h3><small>Adresse publique de la carte : %s. Vide : http://IP publique "
+           "(trouv&eacute;e automatiquement), {ip} la remplace dans une adresse saisie (ex. http://{ip}:8080). "
+           "Il faut une redirection de port sur le routeur du bateau.</small>"
+           "<input name=pub_url autocomplete=off placeholder='http://{ip}:8080'>"
            "<p><small>Champ vide : inchang&eacute;. Un tiret (-) efface la valeur.</small></p>"
            "<button type=submit>Enregistrer</button></form>"
            "<form method=post action=/test><p><button type=submit>Envoyer une alerte test</button></p></form>"
            "</body></html>",
-           note, a, b, c, d);
+           note, a, b, c, d, e);
   httpd_resp_set_type(req, "text/html");
   return httpd_resp_send(req, html, HTTPD_RESP_USE_STRLEN);
 }
@@ -328,6 +508,14 @@ bool formValue(const char *body, const char *key, char *out, size_t cap) {
   return false;
 }
 
+// Public address: http(s)://..., no characters that would break the page or the message link.
+bool validPubUrl(const char *v) {
+  if (strncmp(v, "http://", 7) != 0 && strncmp(v, "https://", 8) != 0) return false;
+  for (const char *p = v; *p; p++)
+    if ((unsigned char)*p <= ' ' || strchr("\"'<>\\`", *p) != nullptr) return false;
+  return true;
+}
+
 // A full ping URL is accepted: the UUID is its last path element.
 void hcUuid(char *v) {
   char *slash = strrchr(v, '/');
@@ -352,13 +540,23 @@ esp_err_t onSave(httpd_req_t *req) {
   const Field fields[] = {{"po_user", g_cfg.po_user, sizeof(g_cfg.po_user)},
                           {"po_token", g_cfg.po_token, sizeof(g_cfg.po_token)},
                           {"hc_uuid", g_cfg.hc_uuid, sizeof(g_cfg.hc_uuid)},
-                          {"hc_key", g_cfg.hc_key, sizeof(g_cfg.hc_key)}};
-  int changed = 0;
+                          {"hc_key", g_cfg.hc_key, sizeof(g_cfg.hc_key)},
+                          {"pub_url", g_cfg.pub_url, sizeof(g_cfg.pub_url)}};
+  int changed = 0, bad = 0, bad_url = 0;
   for (const Field &f : fields) {
     char v[160];
     if (!formValue(body, f.key, v, sizeof(v)) || v[0] == '\0') continue;
     if (strcmp(v, "-") == 0) v[0] = '\0';
     if (strcmp(f.key, "hc_uuid") == 0) hcUuid(v);
+    if (v[0] != '\0' && ((strcmp(f.key, "hc_uuid") == 0 && !validHcUuid(v)) ||
+                         (strcmp(f.key, "hc_key") == 0 && !validHcKey(v)))) {
+      bad++;
+      continue;
+    }
+    if (v[0] != '\0' && strcmp(f.key, "pub_url") == 0 && (!validPubUrl(v) || strlen(v) >= f.cap)) {
+      bad_url++;
+      continue;
+    }
     {
       Lock l;
       copyStr(f.dst, f.cap, v);
@@ -368,6 +566,12 @@ esp_err_t onSave(httpd_req_t *req) {
     saveStr(f.key, v);
     changed++;
   }
+  if (bad_url)
+    return sendPage(req, "Adresse publique refus&eacute;e : http://... ou https://..., sans espace ni guillemet.");
+  if (bad)
+    return sendPage(req, "healthchecks.io : valeur refus&eacute;e. L'UUID est dans l'URL de ping "
+                         "(hc-ping.com/xxxxxxxx-xxxx-...), la cl&eacute; API (32 caract&egrave;res) dans "
+                         "Settings &gt; API Access du projet, pas la &laquo; ping key &raquo;.");
   return sendPage(req, changed ? "Enregistr&eacute;." : "Rien de modifi&eacute;.");
 }
 
@@ -390,6 +594,7 @@ void startWeb() {
   httpd_register_uri_handler(g_httpd, &get);
   httpd_register_uri_handler(g_httpd, &save);
   httpd_register_uri_handler(g_httpd, &test);
+  AnchorWeb_Register(g_httpd);
 }
 
 void stopWeb() {
@@ -586,6 +791,7 @@ void netTask(void *) {
 // ---------------------------------------------------------------------------------------------------------------
 void Net_Init() {
   g_lock = xSemaphoreCreateMutex();
+  AnchorWeb_Init();
   {
     NvsStore s(kNs, false);
     if (s.ok()) {
@@ -595,11 +801,12 @@ void Net_Init() {
       loadStr(s, "po_token", g_cfg.po_token, sizeof(g_cfg.po_token));
       loadStr(s, "hc_uuid", g_cfg.hc_uuid, sizeof(g_cfg.hc_uuid));
       loadStr(s, "hc_key", g_cfg.hc_key, sizeof(g_cfg.hc_key));
+      loadStr(s, "pub_url", g_cfg.pub_url, sizeof(g_cfg.pub_url));
     }
   }
   g_status.pushover_cfg = pushoverCfg();
   g_status.sentinel_cfg = sentinelCfg();
-  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(netTask, "net", 8192, nullptr, 1, nullptr, 1);  // core 1, with the WiFi driver (see sdkconfig.defaults)
 }
 
 void Net_SetWanted(bool on) { g_wanted = on; }

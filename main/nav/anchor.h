@@ -1,7 +1,7 @@
 // Anchor watch ("Mouillage"): the anchor position (the boat position when "Mouiller ici" is pressed) and a swing
 // radius; the alarm goes off when the boat stays outside the circle for 10 s (GPS jumps are ignored), or when the
 // position is lost for 60 s. The alarm is sent to the phone (Pushover emergency message, net_link.h) and the
-// healthchecks.io sentinel runs while the watch is armed. Acknowledging stops the phone repetitions; the alarm comes
+// healthchecks.io sentinel runs while the watch is armed and its page shown (ui_core.cpp). Acknowledging stops the phone repetitions; the alarm comes
 // back if the boat is still outside 10 minutes later, or leaves the circle again after coming back.
 // Armed state, anchor position and radius are kept in flash (NVS "Anchor"): the watch survives a restart.
 #pragma once

@@ -70,3 +70,8 @@ CONFIG_LWIP_LOCAL_HOSTNAME="caseo"
 
 # LVGL: use main/lv_conf.h (LV_CONF_PATH set in CMakeLists.txt), not the Kconfig options
 CONFIG_LV_CONF_SKIP=n
+
+# WiFi driver, lwIP and the "net" task on core 1: core 0 keeps LVGL and the RGB panel
+# bounce-buffer interrupt, which must refill in time or the image shifts.
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y

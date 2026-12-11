@@ -70,6 +70,16 @@ void place() {
     return;
   }
   const int32_t sx = lv_obj_get_scroll_x(s_tv);
+  // Jump over several pages (alarm, double tap on the title): once the neighbour fully covers the view, it
+  // becomes the page "on screen" and the next one is rendered.
+  while (s_neighbor >= 0 && (sx - s_neighbor * s_w) * (s_neighbor - s_col) >= 0) {
+    lv_draw_buf_t *b = s_buf[0];
+    s_buf[0] = s_buf[1];
+    s_buf[1] = b;
+    showImage(0);
+    s_col = s_neighbor;
+    s_neighbor = -1;
+  }
   const int32_t home = s_col * s_w;
   lv_obj_set_x(s_img[0], home - sx);
   const int32_t side = sx > home ? 1 : sx < home ? -1 : 0;
@@ -88,9 +98,12 @@ void place() {
 
 void onScrollBegin(lv_event_t *) {
   if (s_active) return;
-  lv_obj_t *tile = lv_tileview_get_tile_active(s_tv);
-  if (tile == nullptr || lv_obj_get_y(tile) != 0) return;  // debug pages (second row)
-  s_col = lv_obj_get_x(tile) / s_w;
+  // The page on screen comes from the scroll position: for a slide started by code (arrows, alarm), the
+  // tileview already reports the destination as the active tile when the scroll begins.
+  if (lv_obj_get_scroll_y(s_tv) != 0) return;  // debug pages (second row)
+  s_col = (lv_obj_get_scroll_x(s_tv) + s_w / 2) / s_w;
+  lv_obj_t *tile = tileAt(s_col);
+  if (tile == nullptr) return;
   s_neighbor = -1;
   // The page on screen: copied from the frame buffer when the display port can, rendered otherwise.
   lv_area_t a;

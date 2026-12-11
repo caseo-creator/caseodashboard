@@ -61,10 +61,13 @@ void trackPush(float e, float n) {
   g_track_version++;
 }
 
+// Demo mode sends the Pushover messages too (to try the alerts), marked so they cannot be taken for real ones.
+// The healthchecks.io sentinel runs in demo too (ui_core.cpp).
+const char *demoTag() { return g_demo ? "[D\xC3\x89MO] " : ""; }
+
 void raiseAlarm(const Data &d) {
   g_st.state = AnchorState::Alarm;
   g_st.silenced = false;
-  if (g_demo) return;  // simulated data: never alert the phone
   char msg[200], url[100];
   if (g_st.gps_lost) {
     snprintf(msg, sizeof(msg), "Position GPS perdue depuis plus d'une minute. Ancre %.5f, %.5f.", g_st.lat, g_st.lon);
@@ -75,7 +78,9 @@ void raiseAlarm(const Data &d) {
     if (d.depth_ok) snprintf(msg + n, sizeof(msg) - n, " Fond %.1f m.", d.depth);
     snprintf(url, sizeof(url), "https://maps.google.com/?q=%.6f,%.6f", d.lat, d.lon);
   }
-  Net_AlarmRaise(g_st.gps_lost ? "Ca\xC3\xA9o : GPS perdu" : "Ca\xC3\xA9o : D\xC3\x89RAPAGE", msg, url);
+  char title[48];
+  snprintf(title, sizeof(title), "%s%s", demoTag(), g_st.gps_lost ? "Ca\xC3\xA9o : GPS perdu" : "Ca\xC3\xA9o : D\xC3\x89RAPAGE");
+  Net_AlarmRaise(title, msg, url);
 }
 
 }  // namespace
@@ -91,7 +96,6 @@ void anchorInit() {
     g_st.lat = pos[0];
     g_st.lon = pos[1];
     g_pos_ms = millis();  // the GPS gets a minute to come back after the restart
-    Net_SentinelSet(true);
   }
 }
 
@@ -148,12 +152,10 @@ void anchorDrop(const Data &d) {
   g_track_due = 0;
   trackClear();
   save();
-  if (!g_demo) {
-    char msg[96];
-    snprintf(msg, sizeof(msg), "Surveillance de mouillage arm\xC3\xA9" "e, rayon %.0f m.", g_st.radius_m);
-    Net_Notify("Ca\xC3\xA9o : mouillage", msg);
-    Net_SentinelSet(true);
-  }
+  char msg[96], title[48];
+  snprintf(msg, sizeof(msg), "Surveillance de mouillage arm\xC3\xA9" "e, rayon %.0f m.", g_st.radius_m);
+  snprintf(title, sizeof(title), "%sCa\xC3\xA9o : mouillage", demoTag());
+  Net_Notify(title, msg);
 }
 
 void anchorRaise() {
@@ -161,10 +163,7 @@ void anchorRaise() {
   g_st.state = AnchorState::Off;
   g_st.silenced = false;
   save();
-  if (!g_demo) {
-    if (was_alarm) Net_AlarmCancel();
-    Net_SentinelSet(false);
-  }
+  if (was_alarm) Net_AlarmCancel();
 }
 
 void anchorSetRadius(float m) {
@@ -178,7 +177,7 @@ void anchorAck() {
   g_st.silenced = true;
   g_left_after_ack = false;
   g_silence_until = millis() + kSilenceMs;
-  if (!g_demo) Net_AlarmCancel();
+  Net_AlarmCancel();
 }
 
 const AnchorStatus &anchorStatus() { return g_st; }
