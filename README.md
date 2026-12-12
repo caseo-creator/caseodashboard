@@ -1,12 +1,10 @@
 # CaseoDashboard
 
+🇬🇧 English | 🇫🇷 [Français](README.fr.md)
+
 Sailing dashboard for a 7" ESP32-S3 touch screen, connected to the boat's **NMEA2000** network (instruments,
 GNSS) and to a **B&G Network** bus (pilot computer) through a small interface board. Built for the sailing boat *Caséo*,
 sailing between the Cotentin and the Channel Islands. The interface is in French.
-
-> 🇫🇷 Tableau de bord de voilier sur écran tactile 7" ESP32-S3 : cadran de vent,
-> marées (Carteret, St Peter Port, St Helier, Aurigny) calculées hors ligne, statistiques de sortie automatiques,
-> thèmes jour / sombre / nuit. Interface en français.
 
 ![Wind page](docs/screenshots/wind.png)
 
@@ -22,6 +20,12 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
   B&G Network channels are listed in `main/bus/bgnet.h`.
 - **Tides**: next high and low waters and current height for Carteret, St Peter Port, St Helier and Alderney (Braye),
   computed on the ESP32 by harmonic synthesis (no network needed), with a time shift common to all the ports.
+- **Wind trend page**: true wind speed (mean and gusts) and true wind direction over the last 10 min to 2 h, from a
+  5 s wind history; direction trend (veering / backing, "adonne" / "refuse" for the current tack).
+- **Performance page**: VMG and the polar the boat actually sails, learned from the last 30 minutes (no polar file):
+  current VMG, efficiency against the best VMG, VMC to the active waypoint, target TWA and STW.
+- **Anchor watch page**: swing circle, track of the last 4 hours, distance, alarm on the screen and on the phone; see
+  [Anchor watch and phone alerts](#anchor-watch-and-phone-alerts).
 - **Trip statistics**: a trip starts automatically when the boat moves 100 m away and ends after 5 minutes within a
   30 m circle; departure, duration, distance, average / max SOG and STW, average / max TWS. The last trip is kept in
   flash.
@@ -51,6 +55,10 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 |---|---|---|
 | ![](docs/screenshots/pilot.png) | ![](docs/screenshots/tides.png) | ![](docs/screenshots/trip.png) |
 
+| Wind trend | Performance | Anchor watch |
+|---|---|---|
+| ![](docs/screenshots/trend.png) | ![](docs/screenshots/perf.png) | ![](docs/screenshots/anchor.png) |
+
 | Settings | NMEA2000 debug | B&G Network debug |
 |---|---|---|
 | ![](docs/screenshots/settings.png) | ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
@@ -58,10 +66,99 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 
 The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, demo mode).
 
+## Anchor watch and phone alerts
+
+### On the screen
+
+- **Mouiller ici** arms the watch at the boat position (the anchor position); the swing radius is set with − / +
+  (10 to 300 m, 40 m by default).
+- The page shows a north-up plan around the anchor: swing circle, track of the last 4 hours (one point every 10 s),
+  the boat with its heading, distance and maximum distance to the anchor, depth, and the state of the WiFi link and of
+  the phone alerts.
+- **Alarm**: the boat stays outside the circle for 10 s (single GPS jumps are ignored), or the position is lost for
+  60 s. The anchor page comes up by itself.
+- **Acquitter** stops the alarm; it comes back if the boat is still outside 10 minutes later, or leaves the circle
+  again after coming back inside.
+- **Lever l'ancre** (two taps) disarms the watch.
+- The armed state, the anchor position and the radius are kept in flash: the watch survives a restart.
+
+### WiFi
+
+- The board connects as a WiFi station to the boat hotspot (4G router, phone sharing...). Network name and password
+  are entered on the screen (Settings → Réseau et alertes, with a scan of the networks around).
+- The radio only runs when needed: anchor page or network page shown, or watch armed (on every page, so that an alarm
+  can always reach the phone). It is switched off 10 s after leaving these pages, or once the last messages are sent
+  (2 min at most).
+
+### Pushover (alarm on the phone)
+
+The alarm is sent through [Pushover](https://pushover.net) (paid app, one-time purchase per platform, 30-day trial).
+
+1. Install the Pushover app on the phone and create an account: the **User key** is shown on pushover.net.
+2. On pushover.net, create an application (*Create an Application/API Token*): this gives the **API token**.
+3. On the phone, connected to the same network as the board, open `http://<board IP>/` (the address is shown on the
+   network page) and paste both keys, then **Envoyer une alerte test**.
+
+Messages sent:
+
+- **Dragging / GPS lost**: emergency priority, repeated every minute for up to 3 hours until acknowledged in the app
+  or on the screen, sound "siren"; distance, radius, TWS, depth, and a map link to the boat position.
+- **Watch armed** (with the radius): low priority, no sound.
+- Acknowledging or raising the anchor on the screen cancels the repetitions on the phone.
+
+On an iPhone, allow **Critical Alerts** for Pushover (iOS Settings → Notifications → Pushover, and in the Pushover
+app) so that the alarm rings even in silent mode or Do Not Disturb; the critical alert volume is set in the Pushover
+app.
+
+### Remote tracking web page
+
+The board serves `http://<board IP>/mouillage`: state of the watch, swing circle and track, distance, maximum
+distance, bearing from the anchor, time since armed, depth, TWS / TWD, AWS, SOG, HDG, boat and anchor positions with
+a map link. It refreshes every 5 s and turns red when the board stops answering.
+
+Every Pushover message ends with two links to this page:
+
+- **réseau local**: `http://<board IP>/mouillage`, for a phone on the boat network;
+- **internet**: the public address of the boat's internet link, found before each message with
+  [api.ipify.org](https://www.ipify.org) (kept 10 min). The **Adresse publique** field of the settings web page
+  replaces it: empty for `http://<public IP>`, `{ip}` is replaced by the public IP (e.g. `http://{ip}:8080`), or a
+  fixed address (dynamic DNS name...).
+
+The internet link only works if the boat router forwards that port to the board; it does not work behind a 4G
+carrier NAT (the public IP shown by ipify is then not the router's own WAN address). The pages have **no password**:
+whoever knows the public address can see the boat position and open the alert settings page.
+
+<img src="docs/screenshots/anchor_web.png" width="320" alt="Anchor web page">
+
+### healthchecks.io sentinel
+
+A board that loses power or crashes cannot send its own alarm. The optional [healthchecks.io](https://healthchecks.io)
+sentinel (free plan) covers this: the board pings a check every minute, and healthchecks.io alerts the phone (e-mail,
+Pushover integration...) when the pings stop (power lost, crash, no internet).
+
+1. Create a check: **period 1 minute**, **grace time** 2 to 5 minutes (time before the alert, so that a short WiFi
+   drop does not raise it).
+2. Copy the **ping URL** (or the check UUID) and a **read-write API key** of the project (*Settings → API Access*,
+   32 characters; not the ping key) into the settings web page. Wrong values are refused.
+
+The check is resumed and pinged only while the watch is armed **and** the anchor page is shown; it is paused when
+leaving the page or raising the anchor, so the board can be switched off without a false alert. Keep the anchor page
+on the screen at anchor during the night.
+
+### Demo mode
+
+In demo mode the watch works on the simulated position; the Pushover messages are sent too, with the title marked
+**[DÉMO]**, and the sentinel runs, to try the whole chain. A sentinel alert sent by healthchecks.io is not marked.
+
+### Secrets
+
+The WiFi password and the Pushover and healthchecks.io keys are entered at run time and stored in the board's flash
+(NVS) only; the web page never shows them back in full. Nothing is stored in this repository.
+
 ## Hardware
 
 - **Waveshare ESP32-S3-Touch-LCD-7B** (1024 × 600 RGB panel, GT911 touch, CH32V003 IO expander, CAN transceiver,
-  RS485 transceiver).
+  RS485 transceiver, WiFi for the phone alerts).
 - **NMEA2000**: board CAN H / L to the backbone (M12 A-coded connector: pin 2 NET-S +12 V, pin 3 NET-C 0 V,
   pin 4 NET-H, pin 5 NET-L, pin 1 shield). The CAN lines share GPIO19/20 with the native USB port: the firmware routes
   them to CAN with the USB/CAN switch (IO expander EXIO5).
@@ -153,20 +250,24 @@ idf.py -p /dev/ttyACM0 flash monitor
   `dependencies.lock`); its configuration is `main/lv_conf.h`.
 - The console (logs, bus traces) is on the **UART** USB-C port at 115200 baud: the native USB pins carry the CAN bus,
   so there is no USB-Serial-JTAG console and no JTAG debugging.
-- `sdkconfig.defaults`: PSRAM and flash at 120 MHz (needed by the 30 MHz RGB pixel clock), partition table in
-  `partitions.csv` (NVS, two 3 MB app slots, FAT data, core dump).
+- `sdkconfig.defaults`: PSRAM and flash at 120 MHz (needed by the 30 MHz RGB pixel clock), WiFi and lwIP tasks on
+  core 1 (LVGL and the display interrupt stay on core 0), partition table in `partitions.csv` (NVS, two 3 MB app
+  slots, FAT data, core dump).
 
 ### Layout
 
 - `main/`: the application.
   - `main.cpp`: start-up and bus task (NMEA2000 decoding and B&G Network reception, core 1; LVGL runs on core 0);
   - `board/`: board support: IO expander, I2C, backlight, CAN routing (`lcd7b_board.*`), RGB display and LVGL port
-    (`lvgl_port.*`), GT911 touch (`gt911.*`);
+    (`lvgl_port.*`), GT911 touch (`gt911.*`), LVGL allocator in PSRAM (`lv_mem_psram.c`);
   - `bus/`: `n2k_data.*` standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from
     the apparent wind and the boat speed; `n2k_extra.*`, `n2k_time.*`: link state, sea temperature, clock;
     `n2k_stats.*`, `n2k_pgn_names.cpp`, `n2k_debug.*`: NMEA2000 diagnostics; `bgnet*`: B&G Network listener, line
     settings, statistics and wind transmission; `bus_bridge.*`: B&G Network ↔ NMEA2000 bridge;
-  - `nav/`: tide predictions (`tides*`), trip statistics (`trip.*`);
+  - `nav/`: tide predictions (`tides*`), trip statistics (`trip.*`), wind history for the trend and performance pages
+    (`wind_history.*`), anchor watch (`anchor.*`);
+  - `net/`: WiFi link, Pushover messages, healthchecks.io sentinel and settings web page (`net_link.*`), anchor
+    tracking web page (`anchor_web.*`);
   - `sys/`: time base (`sys_time.*`) and NVS storage (`nvs_store.*`);
   - `ui/`: LVGL interface: `ui_core.cpp` (styles, themes, top bar, pages, demo data), `ui_page_*.cpp` (one file per
     page), `ui_slide.cpp` (page slides), `ui_debug_widgets.cpp` (shared parts of the debug pages), fonts;
@@ -185,7 +286,7 @@ Builds the interface on Linux (gcc, g++, python3-pil) with the firmware's LVGL (
 
 ## Tide predictions
 
-- St Helier and Saint-Malo: harmonic constants from **TICON-3** (see below), 33 constituents, nodal corrections.
+- St Helier and Saint-Malo: harmonic constants from **TICON-3** (see [NOTICE.md](NOTICE.md)), 33 constituents, nodal corrections.
 - Carteret, St Peter Port and Alderney: secondary-port time and height differences on Saint-Malo, as published in
   the SHOM tide tables.
 - Heights above chart datum, times in French local time (one hour ahead of the islands' local time).
