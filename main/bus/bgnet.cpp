@@ -1,3 +1,4 @@
+#include "trace_log.h"
 #include "bgnet.h"
 
 #include <atomic>
@@ -121,7 +122,7 @@ void printCommandContext(const uint8_t *f, uint32_t start_ms) {
     if (start_ms - r.ms > kCmdWindowMs) continue;
     n += snprintf(line + n, sizeof(line) - n, " %02X%s%s", r.b, r.parity ? "!" : "", r.frame ? "~" : "");
   }
-  puts(line);
+  tracePuts(line);
 }
 
 // Raw sample of the bytes received since the last report (shown while no frame is recognised).
@@ -339,7 +340,7 @@ void applyConfig() {
   uart_ll_discard_error_data(UART_LL_GET_HW(kUart), false);
   uart_flush_input(kUart);
   if (g_traces) {
-    printf("[BG] line: %lu baud 8%s%u, RX %s, TX %s\n", (unsigned long)g_cfg.baud, parityText(g_cfg.parity),
+    tracef("[BG] line: %lu baud 8%s%u, RX %s, TX %s\n", (unsigned long)g_cfg.baud, parityText(g_cfg.parity),
            (unsigned)g_cfg.stop_bits, g_cfg.rx_inverted ? "inverted" : "normal",
            g_cfg.tx_inverted ? "inverted" : "normal");
   }
@@ -413,7 +414,7 @@ void printRecords(const uint8_t *body, size_t size) {
     if (rec == 0 || i + rec > size) {
       n += snprintf(line, sizeof(line), "      ch %02X fmt %02X: unknown layout, rest:", ch, fmt);
       printHex(line, sizeof(line), n, body + i, size - i);
-      puts(line);
+      tracePuts(line);
       return;
     }
     const uint8_t *d = body + i + 2;
@@ -460,7 +461,7 @@ void printRecords(const uint8_t *body, size_t size) {
         printHex(line, sizeof(line), n, d, rec - 2);
         break;
     }
-    puts(line);
+    tracePuts(line);
     i += rec;
   }
 }
@@ -485,7 +486,7 @@ void printFrame(const uint8_t *f, size_t size, bool seeded, uint32_t ms, int64_t
   n += snprintf(line + n, sizeof(line) - n, " to=%02X from=%02X cmd=%02X %-11s len=%3u%s |", f[0], f[1], f[3],
                 BgNet_CommandName(f[3]), (unsigned)size, seeded ? " (cs seed 56)" : "");
   printHex(line, sizeof(line), n, f + 5, size + 1);
-  puts(line);
+  tracePuts(line);
   if (f[3] == 0x01) printRecords(f + 5, size);
 }
 
@@ -658,7 +659,7 @@ void report() {
   g_last_bytes = g_bytes;
   g_last_frames = g_frames_ok;
 
-  printf("[BG] %lu baud 8%s%u RX=GPIO%d | bytes=%lu (%.0f/s) frames=%lu (%.1f/s, %lu seeded) badBody=%lu "
+  tracef("[BG] %lu baud 8%s%u RX=GPIO%d | bytes=%lu (%.0f/s) frames=%lu (%.1f/s, %lu seeded) badBody=%lu "
          "resync=%lu | parityErr=%lu frameErr=%lu overflow=%lu break=%lu suppressed=%lu\n",
          (unsigned long)g_cfg.baud, parityText(g_cfg.parity), (unsigned)g_cfg.stop_bits, BGNET_RX_PIN,
          (unsigned long)g_bytes, bps, (unsigned long)g_frames_ok, fps,
@@ -667,15 +668,15 @@ void report() {
          (unsigned long)g_err_break, (unsigned long)g_suppressed);
 
   if (g_bytes == 0) {
-    puts("[BG] no byte received: check B&G Network wiring (White=Data+ -> A1/TX+, Green=Data- -> B1/TX-, "
+    tracePuts("[BG] no byte received: check B&G Network wiring (White=Data+ -> A1/TX+, Green=Data- -> B1/TX-, "
          "common 0V) and that the bus is powered");
   } else if (!frames_this_period && g_sample_len > 0) {
     char line[128];
     size_t n = snprintf(line, sizeof(line), "[BG] no valid frame, raw sample:");
     printHex(line, sizeof(line), n, g_sample, g_sample_len);
-    puts(line);
+    tracePuts(line);
     if (g_err_parity + g_err_frame > 0) {
-      puts("[BG] parity/framing errors: wrong baud (try 11000 for Network Quad/Wind) or A/B swapped");
+      tracePuts("[BG] parity/framing errors: wrong baud (try 11000 for Network Quad/Wind) or A/B swapped");
     }
   }
   g_sample_len = 0;
@@ -699,7 +700,7 @@ void BgNet_Begin(bool traces) {
     return;
   }
   if (traces) {
-    printf("[BG] B&G Network started: RX=GPIO%d (SP3485 RO), TX=GPIO%d (open collector), "
+    tracef("[BG] B&G Network started: RX=GPIO%d (SP3485 RO), TX=GPIO%d (open collector), "
            "GPIO%d held high (SP3485 receive only)\n",
            BGNET_RX_PIN, BGNET_TX_PIN, BGNET_RS485_DI_PIN);
   }
@@ -738,7 +739,7 @@ void BgNet_Loop() {
     if (g_sample_len < sizeof(g_sample)) g_sample[g_sample_len++] = (uint8_t)c;
     rawPush((uint8_t)c, ms);
 #if BGNET_PRINT_RAW
-    if (allowPrint()) printf("[BG RAW] %02X\n", c);
+    if (allowPrint()) tracef("[BG RAW] %02X\n", c);
 #endif
     if (g_len == kBufSize) {  // cannot happen with a 255 byte max frame, but stay safe
       drop(1);

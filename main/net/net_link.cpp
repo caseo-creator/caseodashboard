@@ -49,6 +49,7 @@ Config g_cfg = {};
 enum ReqType : uint8_t { kReqAlarm, kReqCancel, kReqInfo, kReqTest };
 struct Req {
   ReqType type;
+  uint32_t id;  // enqueue order, tells the retry state of the head apart
   char title[48];
   char msg[200];
   char url[100];
@@ -140,8 +141,13 @@ bool validHcKey(const char *v) {
 }
 bool sentinelCfg() { return validHcUuid(g_cfg.hc_uuid) && validHcKey(g_cfg.hc_key); }
 
-void enqueue(const Req &r) {
+// Alarms and their cancellations go before the information messages (after the other alarms, in order): an alarm
+// never waits behind a message being retried.
+void enqueue(const Req &req) {
+  static uint32_t next_id = 1;
+  Req r = req;
   Lock l;
+  r.id = next_id++;
   if (g_queue_n == kQueueLen) {  // full: the oldest information message goes, an alarm is never dropped
     int drop = 0;
     for (int i = 0; i < g_queue_n; i++) {
@@ -153,7 +159,14 @@ void enqueue(const Req &r) {
     memmove(&g_queue[drop], &g_queue[drop + 1], sizeof(Req) * (g_queue_n - drop - 1));
     g_queue_n--;
   }
-  g_queue[g_queue_n++] = r;
+  int at = g_queue_n;
+  if (r.type == kReqAlarm || r.type == kReqCancel) {
+    at = 0;
+    while (at < g_queue_n && (g_queue[at].type == kReqAlarm || g_queue[at].type == kReqCancel)) at++;
+  }
+  memmove(&g_queue[at + 1], &g_queue[at], sizeof(Req) * (g_queue_n - at));
+  g_queue[at] = r;
+  g_queue_n++;
 }
 
 int pendingLocked() { return g_queue_n + (g_hc_want != (g_hc_state == kHcResumed) && sentinelCfg() ? 1 : 0); }
@@ -196,13 +209,16 @@ esp_err_t onHttpEvent(esp_http_client_event_t *e) {
 }
 
 // Returns the HTTP status, or -1 when the request could not be made (g_http_err says why).
-int httpRequest(esp_http_client_method_t method, const char *url, const char *body, const char *api_key) {
+// timeout_ms: per network operation (connection, sending, each read). Short for the sentinel and the public address,
+// so that an alarm queued meanwhile does not wait long.
+int httpRequest(esp_http_client_method_t method, const char *url, const char *body, const char *api_key,
+                int timeout_ms = 10000) {
   g_http_resp_len = 0;
   g_http_resp[0] = '\0';
   esp_http_client_config_t c = {};
   c.url = url;
   c.method = method;
-  c.timeout_ms = 15000;
+  c.timeout_ms = timeout_ms;
   c.crt_bundle_attach = esp_crt_bundle_attach;
   c.event_handler = onHttpEvent;
   c.max_authorization_retries = -1;  // a 401 is returned as such (otherwise the client fails with NOT_SUPPORTED)
@@ -265,7 +281,7 @@ bool publicIp(char *out, size_t cap) {
   // internet link. On a failure the last known address is kept.
   for (int attempt = 0; attempt < 2 && (!cached[0] || now - when > 600000); attempt++) {
     if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(1000));
-    const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr);
+    const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr, 5000);
     char v[16] = "";
     int dots = 0;
     size_t n = 0;
@@ -409,7 +425,7 @@ void sentinelStep(uint32_t now) {
   if (want != (state == kHcResumed)) {  // healthchecks.io v3 API; a ping also resumes a paused check
     snprintf(url, sizeof(url), "https://healthchecks.io/api/v3/checks/%s/%s", cfg.hc_uuid, want ? "resume" : "pause");
     if ((int32_t)(now - g_hc_retry_ms) < 0) return;
-    const int status = httpRequest(HTTP_METHOD_POST, url, nullptr, cfg.hc_key);
+    const int status = httpRequest(HTTP_METHOD_POST, url, nullptr, cfg.hc_key, 5000);
     ESP_LOGI(kTag, "sentinel %s: %d %s", want ? "resume" : "pause", status, g_http_resp);
     if (status < 0) {  // no answer: retried in 30 s
       g_hc_retry_ms = now + 30000;
@@ -443,7 +459,7 @@ void sentinelStep(uint32_t now) {
   }
   g_ping_due_ms = now + kPingMs;
   snprintf(url, sizeof(url), "https://hc-ping.com/%s", cfg.hc_uuid);
-  const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr);
+  const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr, 5000);
   ESP_LOGI(kTag, "sentinel ping: %d %s", status, g_http_resp);
   Lock l;
   g_status.sentinel_ok = status == 200;
@@ -882,9 +898,14 @@ void netTask(void *) {
         }
         // A failed request is retried after 10 s, then 20, 40... up to 5 min; an information message is given up
         // after kInfoTries attempts (an alarm or its cancellation never).
-        static uint32_t retry_ms = 0;
+        static uint32_t retry_ms = 0, head_id = 0;
         static int fails = 0;
-        if (have && (fails == 0 || (int32_t)(now - retry_ms) >= 0)) {
+        if (have && r.id != head_id) {  // a new head (sent, or an alarm put in front): its own retry state
+          head_id = r.id;
+          fails = 0;
+        }
+        const bool send_now = have && (fails == 0 || (int32_t)(now - retry_ms) >= 0);
+        if (send_now) {
           bool done = sendPushover(r);
           if (done) {
             fails = 0;
@@ -905,7 +926,8 @@ void netTask(void *) {
             }
           }
         }
-        sentinelStep(now);
+        // The sentinel only when no message is ready to go: messages first, one request per pass.
+        if (!send_now) sentinelStep(now);
       }
     }
     {

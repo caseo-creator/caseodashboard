@@ -1,3 +1,4 @@
+#include "trace_log.h"
 #include "n2k_debug.h"
 
 #include <atomic>
@@ -34,10 +35,10 @@ const char *stateName(twai_state_t s) {
 bool printStatus(const char *prefix) {
   twai_status_info_t st;
   if (twai_get_status_info(&st) != ESP_OK) {
-    printf("%s TWAI driver not installed\n", prefix);
+    tracef("%s TWAI driver not installed\n", prefix);
     return false;
   }
-  printf("%s state=%s rxQ=%lu txQ=%lu TEC=%lu REC=%lu txFail=%lu rxMiss=%lu rxOvr=%lu arbLost=%lu busErr=%lu\n",
+  tracef("%s state=%s rxQ=%lu txQ=%lu TEC=%lu REC=%lu txFail=%lu rxMiss=%lu rxOvr=%lu arbLost=%lu busErr=%lu\n",
          prefix, stateName(st.state), (unsigned long)st.msgs_to_rx, (unsigned long)st.msgs_to_tx,
          (unsigned long)st.tx_error_counter, (unsigned long)st.rx_error_counter,
          (unsigned long)st.tx_failed_count, (unsigned long)st.rx_missed_count,
@@ -71,7 +72,7 @@ class FrameListener : public TwaiBusListener {
     for (unsigned i = 0; i < len && i < 8 && n < (int)sizeof(line) - 4; i++) {
       n += snprintf(line + n, sizeof(line) - n, " %02X", buf[i]);
     }
-    puts(line);
+    tracePuts(line);
 #endif
   }
   void onTwaiFrameTransmit(unsigned long, unsigned char, const unsigned char *) override {}
@@ -82,7 +83,7 @@ class AlertListener : public TwaiBusAlertListener {
   void onAlert(uint32_t alerts, bool isError) override {
     if (!isError) return;  // RX_DATA / TX_SUCCESS fire on every frame
     g_err_alerts++;
-    printf("[CAN ALERT] 0x%08lX%s%s%s\n", (unsigned long)alerts,
+    tracef("[CAN ALERT] 0x%08lX%s%s%s\n", (unsigned long)alerts,
            (alerts & TWAI_ALERT_ABOVE_ERR_WARN) ? " ERR_WARN" : "",
            (alerts & TWAI_ALERT_ERR_PASS) ? " ERR_PASSIVE" : "",
            (alerts & TWAI_ALERT_BUS_OFF) ? " BUS_OFF" : "");
@@ -103,9 +104,9 @@ MsgCounter g_msg_counter;
 }  // namespace
 
 void N2kDebug_Attach(NMEA2000_esp32_twai &bus) {
-  printf("[N2K] CAN TX=GPIO%d RX=GPIO%d, 250 kbit/s\n", (int)Lcd7bBoard::kCanTx, (int)Lcd7bBoard::kCanRx);
+  tracef("[N2K] CAN TX=GPIO%d RX=GPIO%d, 250 kbit/s\n", (int)Lcd7bBoard::kCanTx, (int)Lcd7bBoard::kCanRx);
   if (!bus.addBusListener(&g_frame_listener)) {
-    puts("[N2K] addBusListener failed (too many listeners)");
+    tracePuts("[N2K] addBusListener failed (too many listeners)");
   }
   bus.setBusEventListener(&g_alert_listener);
   bus.AttachMsgHandler(&g_msg_counter);
@@ -129,7 +130,7 @@ void N2kDebug_Loop(tNMEA2000 &bus) {
   g_last_frames = frames;
   g_last_msgs = msgs;
 
-  printf("[N2K] frames=%lu (%.1f/s) msgs=%lu (%.1f/s) errAlerts=%lu printSuppressed=%lu myAddr=%u\n",
+  tracef("[N2K] frames=%lu (%.1f/s) msgs=%lu (%.1f/s) errAlerts=%lu printSuppressed=%lu myAddr=%u\n",
          (unsigned long)frames, fps, (unsigned long)msgs, mps, (unsigned long)g_err_alerts,
          (unsigned long)g_frames_suppressed, bus.GetN2kSource());
   printStatus("[TWAI]");
@@ -137,10 +138,10 @@ void N2kDebug_Loop(tNMEA2000 &bus) {
   if (frames == 0) {
     twai_status_info_t st;
     if (twai_get_status_info(&st) == ESP_OK && st.tx_error_counter >= 128 && st.bus_error_count > 0) {
-      puts("[N2K] transmitting but nobody acknowledges (TEC=128, busErr rising): the CAN path works, "
+      tracePuts("[N2K] transmitting but nobody acknowledges (TEC=128, busErr rising): the CAN path works, "
            "this node is alone on the bus. Connect another powered NMEA2000 device.");
     } else {
-      puts("[N2K] no frame received yet: check 12V on the bus (pin 2/3), CAN H=pin 4, CAN L=pin 5, "
+      tracePuts("[N2K] no frame received yet: check 12V on the bus (pin 2/3), CAN H=pin 4, CAN L=pin 5, "
            "common ground");
     }
   }

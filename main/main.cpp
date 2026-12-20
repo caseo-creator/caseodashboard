@@ -38,11 +38,14 @@
 
 // B&G Network on the RS485 port: always listened to (top-bar LED); frames printed on the console with ms timestamps
 // when BGNET_DEBUG_TRACES is 1.
+// On until the bus is validated aboard; the traces go through a ring buffer (sys/trace_log), never blocking the bus
+// task.
 #define BGNET_DEBUG_TRACES 1
 #include "bgnet.h"
 #include "n2k_extra.h"
 #include "n2k_stats.h"
 #include "bus_bridge.h"
+#include "trace_log.h"
 #include "net_link.h"
 #include "gnss.h"
 
@@ -107,6 +110,7 @@ void start() {
   if (Lcd7bBoard::EnsureCanRouting() < 0) {
     ESP_LOGE(kTag, "CAN routing failed: USB/CAN switch (EXIO5) not on CAN");
   }
+  traceStart();  // bus traces: written to the console by a low-priority task
 #if N2K_DEBUG_TRACES
   N2kDebug_Attach(g_n2k_twai);
 #endif

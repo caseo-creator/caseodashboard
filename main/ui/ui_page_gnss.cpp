@@ -250,8 +250,8 @@ void gnssBuild(lv_obj_t *tile) {
   lv_obj_t *left = debugLeftPanel(tile, "GNSS");
   s_module = debugInfo(left, "Module");
   s_fix = debugInfo(left, "Fix");
-  s_lat = debugInfo(left, "Latitude");
-  s_lon = debugInfo(left, "Longitude");
+  s_lat = debugInfo(left, "Lat.");
+  s_lon = debugInfo(left, "Long.");
   s_alt = debugInfo(left, "Altitude");
   s_motion = debugInfo(left, "SOG / COG");
   s_utc = debugInfo(left, "UTC");

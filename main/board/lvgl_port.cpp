@@ -28,8 +28,11 @@ constexpr uint32_t kScreenHeight = kPanelHeight;
 constexpr int16_t kUiX = 0;
 constexpr int16_t kUiY = 0;
 
-constexpr uint32_t kTaskMaxDelayMs = 3;
-constexpr uint32_t kTaskMinDelayMs = 3;
+// The LVGL task sleeps until its next timer is due (lv_timer_handler's answer), between 1 ms and 20 ms: no more
+// waking every 3 ms with the LVGL lock taken while nothing is due. The 20 ms cap bounds the delay for changes made
+// from other tasks (under the lock), which do not wake it.
+constexpr uint32_t kTaskMaxDelayMs = 20;
+constexpr uint32_t kTaskMinDelayMs = 1;
 constexpr uint32_t kTaskStackSize = 10 * 1024;
 constexpr UBaseType_t kTaskPriority = 10;
 constexpr bool kTouchSwapXY = false;
