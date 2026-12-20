@@ -1,6 +1,7 @@
 #include "net_link.h"
 
 #include <ctype.h>
+#include <algorithm>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,8 @@ struct Req {
   char url[100];
 };
 EXT_RAM_BSS_ATTR Req g_queue[kQueueLen];
+constexpr uint32_t kRetryFirstMs = 10000, kRetryMaxMs = 300000;
+constexpr int kInfoTries = 5;
 int g_queue_n = 0;
 
 enum SentinelState : uint8_t { kHcPaused, kHcResumed };
@@ -219,14 +222,19 @@ int httpRequest(esp_http_client_method_t method, const char *url, const char *bo
   }
   const esp_err_t err = esp_http_client_perform(h);
   g_http_err = err;
-  // A 401 ends in an error from the client's auth handling, but the status is there.
+  // The server's status is the answer, even when the client ends in an error after it (a 401 from its auth
+  // handling, a connection closed while reading...): a request answered 200 was delivered and must not be sent
+  // again (a Pushover message was repeated every 2 s that way).
   int status = esp_http_client_get_status_code(h);
-  if (err != ESP_OK && (status < 400 || status >= 500)) status = -1;
+  if (err != ESP_OK && status < 100) status = -1;
   esp_http_client_cleanup(h);
   if (status < 0) {
     ESP_LOGW(kTag, "request failed: %s (internal RAM free %u)", esp_err_to_name(err),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-  } else if (status != 200) {
+  } else if (err != ESP_OK) {
+    ESP_LOGW(kTag, "HTTP %d, then client error %s", status, esp_err_to_name(err));
+  }
+  if (status >= 0 && status != 200) {
     ESP_LOGW(kTag, "HTTP %d: %s", status, g_http_resp);
   }
   return status;
@@ -346,15 +354,15 @@ bool sendPushover(const Req &r) {
     htmlMessage(html, sizeof(html), r.msg, link);
     urlEncode(msg, sizeof(msg), html);
     urlEncode(url, sizeof(url), r.url);
-    const int n = snprintf(body, sizeof(body), "token=%s&user=%s&title=%s&message=%s&html=1", cfg.po_token,
-                           cfg.po_user, title, msg);
-    if (r.url[0]) snprintf(body + n, sizeof(body) - n, "&url=%s&url_title=Position", url);
-    const size_t len = strlen(body);
+    // The message last: every option comes before it, so they cannot be lost with the end of the body.
+    int n = snprintf(body, sizeof(body), "token=%s&user=%s&html=1&title=%s", cfg.po_token, cfg.po_user, title);
+    if (r.url[0]) n += snprintf(body + n, sizeof(body) - n, "&url=%s&url_title=Position", url);
     if (r.type == kReqAlarm) {  // repeated every 60 s for up to 3 h, until acknowledged on the phone or cancelled
-      snprintf(body + len, sizeof(body) - len, "&priority=2&retry=60&expire=10800&tags=anchor&sound=siren");
+      n += snprintf(body + n, sizeof(body) - n, "&priority=2&retry=60&expire=10800&tags=anchor&sound=siren");
     } else if (r.type == kReqInfo) {
-      snprintf(body + len, sizeof(body) - len, "&priority=-1");
+      n += snprintf(body + n, sizeof(body) - n, "&priority=-1");
     }
+    snprintf(body + n, sizeof(body) - n, "&message=%s", msg);
     status = httpRequest(HTTP_METHOD_POST, "https://api.pushover.net/1/messages.json", body, nullptr);
   }
   if (status < 0) {  // no link to the server: retried
@@ -850,10 +858,30 @@ void netTask(void *) {
             have = true;
           }
         }
-        if (have && sendPushover(r)) {
-          Lock l;
-          memmove(&g_queue[0], &g_queue[1], sizeof(Req) * (g_queue_n - 1));
-          g_queue_n--;
+        // A failed request is retried after 10 s, then 20, 40... up to 5 min; an information message is given up
+        // after kInfoTries attempts (an alarm or its cancellation never).
+        static uint32_t retry_ms = 0;
+        static int fails = 0;
+        if (have && (fails == 0 || (int32_t)(now - retry_ms) >= 0)) {
+          bool done = sendPushover(r);
+          if (done) {
+            fails = 0;
+          } else {
+            fails++;
+            retry_ms = now + std::min(kRetryFirstMs << std::min(fails - 1, 5), kRetryMaxMs);
+            if ((r.type == kReqInfo || r.type == kReqTest) && fails >= kInfoTries) {
+              ESP_LOGW(kTag, "message dropped after %d attempts", fails);
+              done = true;
+              fails = 0;
+            }
+          }
+          if (done) {
+            Lock l;
+            if (g_queue_n > 0) {
+              memmove(&g_queue[0], &g_queue[1], sizeof(Req) * (g_queue_n - 1));
+              g_queue_n--;
+            }
+          }
         }
         sentinelStep(now);
       }

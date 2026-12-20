@@ -66,6 +66,10 @@ CONFIG_ESP_WIFI_NVS_ENABLED=n
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # TLS buffers (~40 KB per HTTPS connection) in PSRAM
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Software AES: the AES accelerator needs an internal DMA buffer for TLS data held in PSRAM; when none was free
+# ("esp-aes: Failed to allocate memory") the answer could not be read after the request had been sent, and the
+# Pushover message, delivered, was sent again. A few requests a minute: speed does not matter.
+CONFIG_MBEDTLS_HARDWARE_AES=n
 CONFIG_LWIP_LOCAL_HOSTNAME="caseo"
 
 # LVGL: use main/lv_conf.h (LV_CONF_PATH set in CMakeLists.txt), not the Kconfig options
