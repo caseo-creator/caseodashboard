@@ -14,6 +14,7 @@ ValueCard s_start, s_duration, s_distance, s_sog_avg, s_sog_max, s_stw_avg, s_st
 lv_obj_t *s_reset = nullptr;
 
 void onReset(lv_event_t *) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   beep();
   tripReset();
 }

@@ -162,7 +162,8 @@ Pushover integration...) when the pings stop (power lost, crash, no internet).
 
 The check is resumed and pinged only while the watch is armed **and** the anchor page is shown; it is paused when
 leaving the page or raising the anchor, so the board can be switched off without a false alert. Keep the anchor page
-on the screen at anchor during the night.
+on the screen at anchor during the night. The pings also stop when the anchor watch task or the display is stuck
+(no progress for 10 s), so a frozen board is reported too.
 
 ### Demo mode
 
@@ -282,7 +283,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 ### Layout
 
 - `main/`: the application.
-  - `main.cpp`: start-up and bus task (NMEA2000 decoding and B&G Network reception, core 1; LVGL runs on core 0);
+  - `main.cpp`: start-up and bus task (NMEA2000 decoding and B&G Network reception);
   - `board/`: board support: IO expander, I2C, backlight, CAN routing (`lcd7b_board.*`), RGB display and LVGL port
     (`lvgl_port.*`), GT911 touch (`gt911.*`), LVGL allocator in PSRAM (`lv_mem_psram.c`);
   - `bus/`: `n2k_data.*` standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from
@@ -290,16 +291,41 @@ idf.py -p /dev/ttyACM0 flash monitor
     `n2k_stats.*`, `n2k_pgn_names.cpp`, `n2k_debug.*`: NMEA2000 diagnostics; `bgnet*`: B&G Network listener, line
     settings, statistics and wind transmission; `bus_bridge.*`: B&G Network ↔ NMEA2000 bridge; `gnss.*`: LC76G
     receiver on the I2C bus (Quectel I2C protocol, NMEA decoding);
-  - `nav/`: tide predictions (`tides*`), trip statistics (`trip.*`), wind history for the trend and performance pages
-    (`wind_history.*`), anchor watch (`anchor.*`);
+  - `nav/`: instrument data and background watch task (`nav_data.*`: NMEA2000, board GNSS or demo data fused at
+    10 Hz), tide predictions (`tides*`), trip statistics (`trip.*`), wind history for the trend and performance
+    pages (`wind_history.*`), anchor watch (`anchor.*`);
   - `net/`: WiFi link, Pushover messages, healthchecks.io sentinel and settings web page (`net_link.*`), anchor
     tracking web page (`anchor_web.*`);
   - `sys/`: time base (`sys_time.*`) and NVS storage (`nvs_store.*`);
-  - `ui/`: LVGL interface: `ui_core.cpp` (styles, themes, top bar, pages, demo data), `ui_page_*.cpp` (one file per
-    page), `ui_slide.cpp` (page slides, horizontal and to the debug pages: two frozen page images composed line by line by the display port as the panel is fed, at the panel frame rate), `ui_debug_widgets.cpp` (shared parts of the debug pages), fonts;
+  - `ui/`: LVGL interface: `ui_core.cpp` (top bar, page navigation, theme switching, refresh), `ui_theme.cpp`
+    (palettes, fonts, styles), `ui_settings.cpp` (settings, units), `ui_widgets.cpp` (shared widgets),
+    `ui_page_*.cpp` (one file per page), `ui_slide.cpp` (page slides, horizontal and to the debug pages: two frozen page images composed line by line by the display port as the panel is fed, at the panel frame rate), `ui_debug_widgets.cpp` (shared parts of the debug pages), fonts;
   - `lv_conf.h`: LVGL configuration.
 - `components/`: `nmea2000` (NMEA2000 library, git submodule) and `nmea2000_twai` (its ESP32 TWAI CAN driver).
 - `tools/`: font and tide data generators, PC preview; `docs/screenshots/`.
+
+### Tasks
+
+| Task | Core | Priority | Role |
+|---|---|---|---|
+| `lvgl` | 0 | 10 | Display: LVGL timers and rendering (plus two LVGL render threads, priority 3, either core) |
+| `nav` | 1 | 6 | Every 100 ms: instrument data, anchor watch, trip, wind history, anchor web page |
+| `bus` | 1 | 5 | Every ms: NMEA2000 decoding, B&G Network reception, bridge |
+| `gnss` | 1 | 2 | LC76G polling on the I2C bus |
+| `net` | 1 | 1 | WiFi, Pushover, healthchecks.io, web pages |
+
+- The anchor watch runs in the `nav` task, not in the display task: a busy or stuck display does not stop it.
+  The data shared with the display is guarded by one lock (`NavLock`), and the NMEA2000 values by another
+  (`N2K::Lock`).
+- The `bus`, `nav` and `lvgl` tasks are watched by the task watchdog: stuck for 10 s, the board restarts (the
+  anchor watch is restored armed from flash). The healthchecks.io pings need recent signs of life from `nav` and
+  from the display.
+- One I2C bus is shared by the GT911 touch panel (display task), the LC76G receiver (`gnss` task) and the IO
+  expander (backlight, buzzer, CAN routing) behind one lock. The receiver drops a request when other traffic
+  comes between its steps, so a GNSS poll holds the bus for its whole length (usually a few tens of ms, more with a backlog); the touch
+  panel does not wait for it and keeps its last state meanwhile.
+- Internal RAM is short: the draw buffers (48 KB) and the panel bounce buffers (60 KB) share it with WiFi and TLS
+  (about 40 KB while a request runs). The network debug page shows the free internal RAM and its lowest value.
 
 ### PC preview
 

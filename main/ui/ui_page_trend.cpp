@@ -308,6 +308,7 @@ StatCard makeStatCard(lv_obj_t *parent, const char *title, const char *unit) {
 }
 
 void selectWindow(int w) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   s_window = w;
   for (int i = 0; i < kWindowCount; i++) lv_obj_set_state(s_btn[i], LV_STATE_CHECKED, i == w);
   s_version = UINT32_MAX;  // recompute and redraw at the next refresh

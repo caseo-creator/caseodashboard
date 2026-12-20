@@ -3,7 +3,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include "ui_internal.h"
+#include "nav_data.h"
+#include "sys_time.h"
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
 #endif

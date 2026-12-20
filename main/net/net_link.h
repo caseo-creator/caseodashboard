@@ -45,7 +45,9 @@ void Net_AlarmRaise(const char *title, const char *message, const char *url);  /
 void Net_AlarmCancel();                  // stops the repetitions on the phone
 void Net_Notify(const char *title, const char *message, const char *url = nullptr);  // Pushover, low priority
 void Net_Test();                         // test message (normal priority)
-void Net_SentinelSet(bool on);
+void Net_SentinelSet(bool on);           // resumes (true) / pauses (false) the healthchecks.io check
+void Net_SentinelAlive();                // the board works (nav task and display): call every few seconds; without
+                                         // it for 10 s the pings stop, and healthchecks.io reports the board down
 
 // Settings web page: open only to the client addresses approved on the screen, for 10 min after their last request
 // (the /mouillage tracking page stays open). A request waits up to a minute for the answer.

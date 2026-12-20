@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_task_wdt.h"
 #include "nvs_flash.h"
 
 #include <lvgl.h>
@@ -77,7 +78,7 @@ void start() {
   // internal capabilities).
   heap_caps_malloc_extmem_enable(32);
 
-  if (!Lcd7bBoard::StartBeeperTask(1, 1, 2048)) {  // alarm beeps (needs LCD7B_BUZZER_GPIO, see lcd7b_board.h)
+  if (!Lcd7bBoard::StartBeeperTask(1, 2, 2048)) {  // alarm beeps (needs LCD7B_BUZZER_GPIO, see lcd7b_board.h)
     ESP_LOGE(kTag, "beeper task creation failed");
   }
 
@@ -86,6 +87,7 @@ void start() {
   lvgl_port_lock(-1);
   Ui_Init();
   lvgl_port_unlock();
+  lvgl_port_watch();
 
   // NMEA2000 node (talker + listener).
   g_n2k.SetN2kCANReceiveFrameBufSize(200);
@@ -124,7 +126,9 @@ void start() {
 // Bus task, core 1 (LVGL runs on core 0): start-up, then NMEA2000 decoding and B&G Network reception every ms.
 void busTask(void *) {
   start();
+  esp_task_wdt_add(nullptr);  // stuck for 10 s: restart (sdkconfig.defaults)
   for (;;) {
+    esp_task_wdt_reset();
     N2K::process(g_n2k);
     N2kStats_Loop();
     Bridge_Loop();
@@ -139,5 +143,7 @@ void busTask(void *) {
 }  // namespace
 
 extern "C" void app_main(void) {
-  xTaskCreatePinnedToCore(busTask, "bus", 8192, nullptr, 1, nullptr, 1);
+  // Task priorities, core 1: nav 6 > bus 5 > LVGL render threads 3 (either core) > GNSS 2, beeper 2 > net 1.
+  // Core 0: LVGL 10. The bus task polls every ms and must not wait for a screen redraw.
+  xTaskCreatePinnedToCore(busTask, "bus", 8192, nullptr, 5, nullptr, 1);
 }

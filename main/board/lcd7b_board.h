@@ -41,6 +41,10 @@ i2c_master_bus_handle_t I2cBus();
 i2c_master_dev_handle_t I2cDevice(uint8_t address, uint32_t scl_hz = 400000);
 static constexpr int kI2cTimeoutMs = 50;
 
+// One I2C bus for the GT911 touch panel (display task), the LC76G GNSS receiver (gnss task) and this expander
+// (backlight, buzzer, CAN routing), behind one recursive lock. The LC76G drops a request when other traffic comes
+// between its steps: a GNSS poll holds the lock for its whole length (usually a few tens of ms at 100 kHz, more when it has a backlog), and the
+// touch panel takes the lock without waiting (I2cLock(0)), keeping its last state when the bus is busy.
 bool I2cLock(TickType_t timeout_ticks = pdMS_TO_TICKS(50));
 void I2cUnlock();
 

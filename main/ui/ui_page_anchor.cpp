@@ -35,6 +35,7 @@ float niceStep(float v) {
 }
 
 void onPlotDraw(lv_event_t *e) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_current_target(e));
   lv_layer_t *layer = lv_event_get_layer(e);
   const Palette &pal = palette();
@@ -181,6 +182,7 @@ void onPlotDraw(lv_event_t *e) {
 }
 
 void onMain(lv_event_t *) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   beep();
   if (anchorStatus().state == AnchorState::Off) {
     anchorDrop(g_data);
@@ -195,11 +197,13 @@ void onMain(lv_event_t *) {
 }
 
 void onAck(lv_event_t *) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   beep();
   anchorAck();
 }
 
 void onRadius(lv_event_t *e) {
+  NavLock nav_lock;  // nav state (nav_data.h)
   beep();
   const int dir = (int)(intptr_t)lv_event_get_user_data(e);
   const float r = anchorStatus().radius_m;

@@ -177,7 +177,8 @@ s'arrêtent (coupure de courant, plantage, plus d'internet).
 
 Le contrôle n'est réactivé et pingé que tant que la veille est armée **et** que la page mouillage est affichée ; il
 est mis en pause en quittant la page ou en levant l'ancre, pour pouvoir éteindre la carte sans fausse alerte. Au
-mouillage de nuit, laisser la page mouillage à l'écran.
+mouillage de nuit, laisser la page mouillage à l'écran. Les pings s'arrêtent aussi quand la tâche de veille ou
+l'affichage est bloqué (aucun progrès pendant 10 s) : une carte figée est donc signalée elle aussi.
 
 ### Mode démo
 
@@ -300,8 +301,7 @@ idf.py -p /dev/ttyACM0 flash monitor
 ### Organisation
 
 - `main/` : l'application.
-  - `main.cpp` : démarrage et tâche des bus (décodage NMEA2000 et réception B&G Network, cœur 1 ; LVGL tourne sur le
-    cœur 0) ;
+  - `main.cpp` : démarrage et tâche des bus (décodage NMEA2000 et réception B&G Network) ;
   - `board/` : support de la carte : extension d'E/S, I2C, rétroéclairage, aiguillage CAN (`lcd7b_board.*`), écran
     RGB et portage LVGL (`lvgl_port.*`), tactile GT911 (`gt911.*`), allocateur LVGL en PSRAM (`lv_mem_psram.c`) ;
   - `bus/` : `n2k_data.*` PGN NMEA2000 standard décodés en valeurs lissées avec délais d'expiration, vent réel calculé
@@ -310,18 +310,44 @@ idf.py -p /dev/ttyACM0 flash monitor
     `bgnet*` : écoute du B&G Network, réglages de ligne, statistiques et émission du vent ; `bus_bridge.*` :
     passerelle B&G Network ↔ NMEA2000 ; `gnss.*` : récepteur LC76G sur le bus I2C (protocole I2C de Quectel,
     décodage NMEA) ;
-  - `nav/` : prédictions de marée (`tides*`), statistiques de sortie (`trip.*`), historique du vent pour les pages
-    tendance et performance (`wind_history.*`), veille au mouillage (`anchor.*`) ;
+  - `nav/` : données des instruments et tâche de veille (`nav_data.*` : données NMEA2000, du GNSS de la carte ou de
+    démo, fusionnées à 10 Hz), prédictions de marée (`tides*`), statistiques de sortie (`trip.*`), historique du
+    vent pour les pages tendance et performance (`wind_history.*`), veille au mouillage (`anchor.*`) ;
   - `net/` : liaison WiFi, messages Pushover, sentinelle healthchecks.io et page web des réglages (`net_link.*`), page
     web de suivi du mouillage (`anchor_web.*`) ;
   - `sys/` : base de temps (`sys_time.*`) et stockage NVS (`nvs_store.*`) ;
-  - `ui/` : interface LVGL : `ui_core.cpp` (styles, thèmes, barre du haut, pages, données de démo), `ui_page_*.cpp`
-    (un fichier par page), `ui_slide.cpp` (glissement entre pages, horizontal et vers les pages de diagnostic : deux images figées des pages, composées ligne par ligne par le portage de l'écran pendant l'envoi à la dalle, à sa cadence), `ui_debug_widgets.cpp` (parties communes des
+  - `ui/` : interface LVGL : `ui_core.cpp` (barre du haut, navigation entre pages, changement de thème,
+    rafraîchissement), `ui_theme.cpp` (palettes, polices, styles), `ui_settings.cpp` (réglages, unités),
+    `ui_widgets.cpp` (widgets communs), `ui_page_*.cpp` (un fichier par page), `ui_slide.cpp` (glissement entre pages, horizontal et vers les pages de diagnostic : deux images figées des pages, composées ligne par ligne par le portage de l'écran pendant l'envoi à la dalle, à sa cadence), `ui_debug_widgets.cpp` (parties communes des
     pages de diagnostic), polices ;
   - `lv_conf.h` : configuration LVGL.
 - `components/` : `nmea2000` (bibliothèque NMEA2000, sous-module git) et `nmea2000_twai` (son pilote CAN TWAI pour
   ESP32).
 - `tools/` : générateurs de polices et de données de marée, aperçu sur PC ; `docs/screenshots/`.
+
+### Tâches
+
+| Tâche | Cœur | Priorité | Rôle |
+|---|---|---|---|
+| `lvgl` | 0 | 10 | Affichage : minuteries et rendu LVGL (plus deux fils de rendu LVGL, priorité 3, sur l'un ou l'autre cœur) |
+| `nav` | 1 | 6 | Toutes les 100 ms : données des instruments, veille au mouillage, sortie, historique du vent, page web du mouillage |
+| `bus` | 1 | 5 | Toutes les ms : décodage NMEA2000, réception B&G Network, passerelle |
+| `gnss` | 1 | 2 | Interrogation du LC76G sur le bus I2C |
+| `net` | 1 | 1 | WiFi, Pushover, healthchecks.io, pages web |
+
+- La veille au mouillage tourne dans la tâche `nav`, pas dans celle de l'affichage : un affichage occupé ou bloqué
+  ne l'arrête pas. Les données partagées avec l'affichage sont protégées par un verrou (`NavLock`), et les valeurs
+  NMEA2000 par un autre (`N2K::Lock`).
+- Les tâches `bus`, `nav` et `lvgl` sont surveillées par le chien de garde des tâches : bloquée 10 s, la carte
+  redémarre (la veille au mouillage est rétablie armée depuis la flash). Les pings healthchecks.io demandent des
+  signes de vie récents de `nav` et de l'affichage.
+- Un seul bus I2C est partagé par le tactile GT911 (tâche d'affichage), le récepteur LC76G (tâche `gnss`) et
+  l'extension d'E/S (rétroéclairage, buzzer, aiguillage CAN), derrière un verrou. Le récepteur abandonne une
+  requête quand un autre échange s'intercale entre ses étapes : une interrogation GNSS garde donc le bus pendant
+  toute sa durée (en général quelques dizaines de ms, davantage s'il a un arriéré) ; le tactile ne l'attend pas et garde son dernier état.
+- La RAM interne est comptée : les tampons de dessin (48 Ko) et les tampons de rebond de la dalle (60 Ko) la
+  partagent avec le WiFi et le TLS (environ 40 Ko pendant une requête). La page de diagnostic Réseau affiche la
+  RAM interne libre et son minimum.
 
 ### Aperçu sur PC
 

@@ -5,6 +5,8 @@
 #include <N2kMessages.h>
 #include <math.h>
 #include <stdio.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 constexpr double PI = M_PI;
 constexpr double DEG_TO_RAD = M_PI / 180.0;
@@ -31,6 +33,7 @@ namespace N2K {
 namespace {
 
 tNMEA2000* gBus = nullptr;
+SemaphoreHandle_t gLock = xSemaphoreCreateMutex();  // see N2K::Lock (created before app_main: no race)
 
 // Runtime-configurable timeout (defaults to compile-time TIMEOUT_MS)
 uint32_t gTimeoutMs = N2K::TIMEOUT_MS;
@@ -523,7 +526,13 @@ void attach(tNMEA2000 &bus){
   bus.SetMsgHandler(HandleMsg);
 }
 
-void process(tNMEA2000 &bus){ bus.ParseMessages(); }
+void process(tNMEA2000 &bus){
+  Lock l;
+  bus.ParseMessages();
+}
+
+void lock(){ xSemaphoreTake(gLock, portMAX_DELAY); }
+void unlock(){ xSemaphoreGive(gLock); }
 
 // Runtime timeout control
 void setTimeoutMs(uint32_t ms){ gTimeoutMs = ms; }

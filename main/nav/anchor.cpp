@@ -5,7 +5,8 @@
 #include <stdlib.h>
 #include "net_link.h"
 #include "nvs_store.h"
-#include "ui_internal.h"
+#include "nav_data.h"
+#include "sys_time.h"
 
 namespace ui {
 namespace {

@@ -1,11 +1,15 @@
 #pragma once
 
 // One NVS namespace, open for the lifetime of the object. Values: i32, u32, bool (u8), blob. Every put commits.
+// After a write, closing the store calls nvs_store_after_write() (weak, empty by default): the display port uses it
+// to resynchronise the RGB panel, which a flash write can leave shifted. Any task may write.
 
 #include <stddef.h>
 #include <stdint.h>
 
 #include "nvs.h"
+
+extern "C" void nvs_store_after_write(void);
 
 class NvsStore {
  public:
@@ -31,4 +35,5 @@ class NvsStore {
 
   nvs_handle_t m_handle = 0;
   bool m_open = false;
+  bool m_wrote = false;
 };

@@ -14,6 +14,7 @@
 #endif
 #include <time.h>
 #include "bgnet.h"
+#include "nav_data.h"
 
 namespace ui {
 
@@ -38,27 +39,7 @@ extern const Palette kPalettes[kPaletteCount];
 extern int g_palette;
 inline const Palette &palette() { return kPalettes[g_palette]; }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Instrument data, refreshed at 10 Hz from the N2K library or from the demo simulation
-// ---------------------------------------------------------------------------------------------------------------
-struct Data {
-  bool awa_ok, aws_ok, twa_ok, tws_ok, stw_ok, sog_ok, cog_ok, depth_ok, hdg_ok, rudder_ok;
-  float awa, aws, twa, tws, stw, sog, cog, depth, hdg, rudder;  // deg 0..360 from the bow / north, kn, m
-  bool sea_temp_ok;
-  float sea_temp;  // deg C
-  bool lat_ok, lon_ok;
-  double lat, lon;
-  bool btw_ok, dtw_ok, xte_ok, etw_ok;
-  float btw, dtw, xte;  // deg, nm, nm (signed: - port, + stbd)
-  int etw_days, etw_hours, etw_minutes;
-  bool pilot_ok;     // autopilot status received from the B&G Network
-  BgNetPilot pilot;
-};
-extern Data g_data;
-extern bool g_demo;  // true: simulated values
-enum class PosSource { kNone, kN2k, kGnss };  // where g_data.lat / lon come from
-extern PosSource g_pos_source;
-
+// Instrument data (g_data, g_demo, PosSource): nav_data.h, read under NavLock.
 void beep();  // short touch feedback (if a buzzer is fitted)
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -100,6 +81,10 @@ extern lv_style_t st_scale_main, st_scale_ticks, st_scale_major, st_sec_port, st
 extern lv_style_t st_bar_bg, st_bar_ind_port, st_bar_ind_stbd;
 extern lv_style_t st_btn, st_btn_checked, st_btn_disabled, st_btn_port, st_btn_stbd;
 extern lv_style_t st_btn_nav;  // button opening another page (accent outline, pill)
+extern lv_style_t st_topbar;
+void initStyles();
+void setStyleColors(const Palette &p);  // colours of the shared styles for palette p
+void markersRecolor();                  // marker letters after a palette change
 
 struct ValueCard {
   lv_obj_t *card;
@@ -153,8 +138,6 @@ void setMarker(Marker &m, bool visible, float screen_angle);
 // ---------------------------------------------------------------------------------------------------------------
 // Pages
 // ---------------------------------------------------------------------------------------------------------------
-// Current UTC: the bus GNSS time, or a simulated date in demo mode. False while the clock was never set.
-bool nowUtc(time_t *utc);
 
 // Demo mode (simulated data) on / off.
 void setDemo(bool on);

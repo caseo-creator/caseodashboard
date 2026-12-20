@@ -3,6 +3,9 @@
 // address of the web page where the Pushover and healthchecks.io keys are pasted from a phone.
 
 #include "ui_internal.h"
+#ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +15,7 @@ namespace ui {
 namespace {
 
 lv_obj_t *s_state = nullptr, *s_ip = nullptr, *s_rssi = nullptr, *s_po = nullptr, *s_hc = nullptr, *s_last = nullptr;
+lv_obj_t *s_ram = nullptr;
 lv_obj_t *s_ssid = nullptr, *s_pass = nullptr, *s_kb = nullptr, *s_found = nullptr, *s_scan_btn = nullptr;
 lv_obj_t *s_hint = nullptr;
 bool s_scanning = false;
@@ -62,6 +66,7 @@ void netBuild(lv_obj_t *tile) {
   s_rssi = debugInfo(left, "Signal");
   s_po = debugInfo(left, "Pushover");
   s_hc = debugInfo(left, "Sentinelle");
+  s_ram = debugInfo(left, "RAM");  // internal RAM, free now / lowest since start-up: WiFi and TLS need ~40 KB
   s_last = lv_label_create(left);
   lv_obj_add_style(s_last, &st_title, 0);
   lv_obj_set_style_text_font(s_last, &ui_f22, 0);
@@ -147,6 +152,13 @@ void netRefresh() {
   setText(s_po, ns.pushover_cfg ? "configur\xC3\xA9" : "\xC3\xA0 configurer");
   setText(s_hc, ns.sentinel_cfg ? (ns.sentinel_on ? "active" : "configur\xC3\xA9" "e") : "\xC3\xA0 configurer");
   setText(s_last, ns.last);
+#ifdef ESP_PLATFORM
+  snprintf(buf, sizeof(buf), "%u Ko (min %u)", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
+           (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+#else
+  strcpy(buf, "58 Ko (min 41)");
+#endif
+  setText(s_ram, buf);
 
   if (ns.ip[0]) {
     snprintf(buf, sizeof(buf), "Cl\xC3\xA9s Pushover et healthchecks.io : http://%s/\ndepuis un t\xC3\xA9l\xC3\xA9phone "

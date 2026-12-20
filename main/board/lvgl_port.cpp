@@ -6,6 +6,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_panel_rgb.h>
 #include "esp_rom_sys.h"
+#include "esp_task_wdt.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,7 +40,7 @@ constexpr BaseType_t kTaskCore = 0;
 // rendering a full 480x480 frame in PSRAM on every change competes with the RGB DMA for PSRAM bandwidth.
 // Full-width UI: each flush copies kBufferLines x 1024 pixels into PSRAM in one burst. Short bursts leave the RGB DMA
 // (which also reads PSRAM) enough bandwidth; long ones make the image shift / show stray lines during full redraws.
-constexpr size_t kBufferLines = 16;  // 2 x 1024 x 16 x 2 bytes = 64 KB of internal RAM
+constexpr size_t kBufferLines = 12;  // 2 x 1024 x 12 x 2 bytes = 48 KB of internal RAM (16 lines: WiFi + TLS short)
 // LVGL refresh period (ms). Full-screen animations (tile slides, theme change) are capped to this rate, which
 // leaves PSRAM time to the RGB DMA between frames. LVGL default here is 15 ms.
 constexpr uint32_t kRefreshPeriodMs = 25;
@@ -62,9 +63,10 @@ uint16_t g_rgb_vsync_back_porch = 13;
 bool g_rgb_pclk_active_neg = true;
 // Bounce buffer in internal RAM: keeps the panel from drifting/flickering while flash is written
 // (Preferences, FFat) or PSRAM is busy. 0 disables it.
-// Raised from 10 to 20 lines for the full-width UI: it absorbs the PSRAM contention bursts of full redraws.
-// Costs 2 x 1024 x 20 x 2 = 80 KB of internal RAM.
-size_t g_rgb_bounce_buffer_px = kPanelWidth * 20;
+// Raised from 10 to 20 lines for the full-width UI: it absorbs the PSRAM contention bursts of full redraws; back to
+// 15 since slides no longer redraw the screen (ui_slide.cpp), for the internal RAM that WiFi and TLS need.
+// Costs 2 x 1024 x 15 x 2 = 60 KB of internal RAM. The panel height (600) must be a multiple of the lines.
+size_t g_rgb_bounce_buffer_px = kPanelWidth * 15;
 // Two frame buffers: LVGL draws into the hidden one and the panel switches to it at VSYNC, so screen slides
 // no longer show half-old / half-new frames (tearing). Set to false to go back to a single frame buffer.
 constexpr bool kAvoidTearing = false;  // single frame buffer: half the PSRAM traffic, may tear during slides
@@ -360,14 +362,20 @@ void lvglTouchRead(lv_indev_t *indev, lv_indev_data_t *data) {
   }
 }
 
+volatile bool g_watch = false;
+
 void lvglTask(void *arg) {
   (void)arg;
+  bool watched = false;
   while (true) {
     uint32_t delay_ms = kTaskMaxDelayMs;
     if (lvgl_port_lock(-1)) {
       delay_ms = lv_timer_handler();
       lvgl_port_unlock();
     }
+    // Task watchdog once the UI is built (lvgl_port_watch: the start-up holds the lock for seconds).
+    if (!watched && g_watch) watched = esp_task_wdt_add(nullptr) == ESP_OK;
+    if (watched) esp_task_wdt_reset();
     if (delay_ms > kTaskMaxDelayMs) delay_ms = kTaskMaxDelayMs;
     if (delay_ms < kTaskMinDelayMs) delay_ms = kTaskMinDelayMs;
     vTaskDelay(pdMS_TO_TICKS(delay_ms));
@@ -546,6 +554,11 @@ void lvgl_port_panel_restart(void) {
     esp_lcd_rgb_panel_restart(g_panel);
   }
 }
+
+void lvgl_port_watch(void) { g_watch = true; }
+
+// After a flash write (NvsStore, from any task): the write stalls PSRAM access and can leave the RGB panel shifted.
+extern "C" void nvs_store_after_write(void) { lvgl_port_panel_restart(); }
 
 bool lvgl_port_lock(int timeout_ms) {
   if (g_lvgl_mux == nullptr) return false;

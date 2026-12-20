@@ -68,8 +68,12 @@ bool writeOutputUnlocked(uint8_t value) {
   return ok;
 }
 
+// Expander writes wait for the bus up to 500 ms: a GNSS poll holds it for its whole length, several hundred ms
+// while the receiver empties its backlog after start-up (the backlight stayed off when 50 ms were not enough).
+constexpr TickType_t kExpanderLockTicks = pdMS_TO_TICKS(500);
+
 bool writeReg(uint8_t reg, uint8_t value) {
-  if (!I2cLock()) {
+  if (!I2cLock(kExpanderLockTicks)) {
     return false;
   }
   if ((g_expander_mutex != nullptr) && (xSemaphoreTake(g_expander_mutex, pdMS_TO_TICKS(50)) != pdTRUE)) {
@@ -89,7 +93,7 @@ bool writeReg(uint8_t reg, uint8_t value) {
 
 // Sets or clears one EXIO bit, serialised against touch and other expander users.
 bool updateOutputBit(uint8_t bit, bool high) {
-  if (!I2cLock()) {
+  if (!I2cLock(kExpanderLockTicks)) {
     return false;
   }
   if ((g_expander_mutex != nullptr) && (xSemaphoreTake(g_expander_mutex, pdMS_TO_TICKS(50)) != pdTRUE)) {

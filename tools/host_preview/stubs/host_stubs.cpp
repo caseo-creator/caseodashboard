@@ -131,6 +131,8 @@ void Gnss_Get(GnssInfo *g) {
 bool Gnss_Position(double *, double *) { return false; }
 bool Gnss_Motion(float *, float *) { return false; }
 namespace N2K {
+void lock() {}
+void unlock() {}
 float A_HDG = 0.2f, A_WIND = 0.2f;
 float hdgMagSmoothed() { return 0; } float cogSmoothed() { return 0; } float sogSmoothed() { return 0; }
 float stwSmoothed() { return 0; } float awsSmoothed() { return 0; } float awaSmoothed() { return 0; }
@@ -185,6 +187,7 @@ void Net_AlarmCancel() {}
 void Net_Notify(const char *, const char *, const char *) {}
 void Net_Test() {}
 void Net_SentinelSet(bool) {}
+void Net_SentinelAlive() {}
 bool Net_AccessRequest(char *, size_t, bool *) { return false; }
 void Net_AccessAnswer(bool) {}
 

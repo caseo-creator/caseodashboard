@@ -40,7 +40,18 @@ void setSmoothingFactors(float aHdg, float aSpd, float aWind, float aRdr);
 
 // ---------------- Init / service / debug --------------------------------------
 void begin(tNMEA2000 &bus);
-void process(tNMEA2000 &bus);
+void process(tNMEA2000 &bus);  // decodes the received messages, under the lock below
+
+// The values are updated by the bus task (process) and read by others: hold a Lock while reading a set of them
+// (several floats, the 64-bit position, the two halves of a smoothed angle) so that they are consistent.
+void lock();
+void unlock();
+struct Lock {
+  Lock() { lock(); }
+  ~Lock() { unlock(); }
+  Lock(const Lock &) = delete;
+  Lock &operator=(const Lock &) = delete;
+};
 void printEMA();
 
 // Attach only message handler & internal bus pointer without configuring/opening the bus.

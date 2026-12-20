@@ -26,7 +26,8 @@ CONFIG_SPI_FLASH_HPM_ENA=y
 CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
-CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=0
+# Internal RAM kept for DMA and drivers that need it (TLS, WiFi): plain malloc() cannot take it.
+CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=16384
 
 # Larger caches (Waveshare LVGL demo values)
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
@@ -35,6 +36,9 @@ CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 
 # RGB panel and its DMA: restart at VSYNC, GDMA handlers in IRAM
 CONFIG_LCD_RGB_RESTART_IN_VSYNC=y
+# The panel interrupt (bounce buffer refill, ui_slide compositor) keeps running while flash is written: with code
+# and data in PSRAM (XIP) the frame buffer stays readable, so the image does not drift during NVS writes.
+CONFIG_LCD_RGB_ISR_IRAM_SAFE=y
 CONFIG_GDMA_CTRL_FUNC_IN_IRAM=y
 CONFIG_GDMA_ISR_HANDLER_IN_IRAM=y
 
@@ -79,3 +83,8 @@ CONFIG_LV_CONF_SKIP=n
 # bounce-buffer interrupt, which must refill in time or the image shifts.
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
+
+# Task watchdog on the bus, nav and display tasks (main.cpp, nav_data.cpp, lvgl_port.cpp): a task stuck for 10 s
+# restarts the board (the anchor watch is restored armed from flash).
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=10

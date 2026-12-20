@@ -532,7 +532,7 @@ void Gnss_Begin() {
   g_info.alt = g_info.geoid = g_info.hdop = g_info.pdop = g_info.vdop = NAN;
   g_info.sog = g_info.cog = g_info.magvar = NAN;
   g_info.err_lat = g_info.err_lon = g_info.err_alt = NAN;
-  xTaskCreatePinnedToCore(gnssTask, "gnss", 4096, nullptr, 1, nullptr, 1);
+  xTaskCreatePinnedToCore(gnssTask, "gnss", 4096, nullptr, 2, nullptr, 1);
 }
 
 void Gnss_Get(GnssInfo *out) {

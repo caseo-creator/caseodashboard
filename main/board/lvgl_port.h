@@ -24,6 +24,9 @@ bool lvgl_port_copy_area(const lv_area_t *area, void *dst, uint32_t dst_stride);
 // of the frame buffer, image a with its top-left corner at (xa, ya) and image b (if not null) at (xb, yb), in
 // area coordinates, the rest filled with bg.
 // The position is taken at the start of each panel frame. Stop only once the frame buffer holds the final page.
+// Puts the LVGL task under the task watchdog (call once the UI is built).
+void lvgl_port_watch(void);
+
 void lvgl_port_slide_start(const lv_area_t *area, uint16_t bg);
 void lvgl_port_slide_set(const void *a, const void *b, uint32_t stride, int32_t xa, int32_t ya, int32_t xb, int32_t yb);
 void lvgl_port_slide_stop(void);

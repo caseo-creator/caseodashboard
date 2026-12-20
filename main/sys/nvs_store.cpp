@@ -4,8 +4,11 @@ NvsStore::NvsStore(const char *name_space, bool writable) {
   m_open = nvs_open(name_space, writable ? NVS_READWRITE : NVS_READONLY, &m_handle) == ESP_OK;
 }
 
+extern "C" __attribute__((weak)) void nvs_store_after_write(void) {}
+
 NvsStore::~NvsStore() {
   if (m_open) nvs_close(m_handle);
+  if (m_wrote) nvs_store_after_write();
 }
 
 int32_t NvsStore::getInt(const char *key, int32_t default_value) const {
@@ -34,7 +37,10 @@ size_t NvsStore::getBlob(const char *key, void *buf, size_t max_len) const {
   return len;
 }
 
-bool NvsStore::commit(esp_err_t set_result) { return set_result == ESP_OK && nvs_commit(m_handle) == ESP_OK; }
+bool NvsStore::commit(esp_err_t set_result) {
+  m_wrote = true;
+  return set_result == ESP_OK && nvs_commit(m_handle) == ESP_OK;
+}
 
 bool NvsStore::putInt(const char *key, int32_t value) { return m_open && commit(nvs_set_i32(m_handle, key, value)); }
 

@@ -60,6 +60,8 @@ int g_queue_n = 0;
 
 enum SentinelState : uint8_t { kHcPaused, kHcResumed };
 bool g_hc_want = false;
+uint32_t g_alive_ms = 0;  // last Net_SentinelAlive(): pings only while recent (board and display working)
+constexpr uint32_t kAliveMs = 10000;
 SentinelState g_hc_state = kHcPaused;
 uint32_t g_ping_due_ms = 0;
 uint32_t g_hc_retry_ms = 0;  // resume / pause retried after a transport failure
@@ -259,7 +261,10 @@ bool publicIp(char *out, size_t cap) {
   static char cached[16] = "";
   static uint32_t when = 0;
   const uint32_t now = millis();
-  if (!cached[0] || now - when > 600000) {
+  // Two attempts when no address is known yet (first message after start-up): without it the message has no
+  // internet link. On a failure the last known address is kept.
+  for (int attempt = 0; attempt < 2 && (!cached[0] || now - when > 600000); attempt++) {
+    if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(1000));
     const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr);
     char v[16] = "";
     int dots = 0;
@@ -276,10 +281,13 @@ bool publicIp(char *out, size_t cap) {
     if (n >= 7 && dots == 3) {
       copyStr(cached, sizeof(cached), v);
       when = now;
-    } else if (status != 200) {
-      ESP_LOGW(kTag, "public IP: %d", status);
+    } else {
+      ESP_LOGW(kTag, "public IP: HTTP %d", status);
     }
+    if (!cached[0]) continue;  // nothing known yet: second attempt
+    break;
   }
+  if (!cached[0]) ESP_LOGW(kTag, "public IP unknown: no internet link in the message");
   copyStr(out, cap, cached);
   return cached[0] != '\0';
 }
@@ -419,6 +427,20 @@ void sentinelStep(uint32_t now) {
     return;
   }
   if (!want || (int32_t)(now - g_ping_due_ms) < 0) return;
+  uint32_t alive_ms;
+  {
+    Lock l;
+    alive_ms = g_alive_ms;
+  }
+  // Signed: the sign of life may be newer than `now`, taken at the start of the network loop.
+  if (alive_ms == 0 || (int32_t)(now - alive_ms) > (int32_t)kAliveMs) {  // nav or display stuck: no ping
+    static uint32_t logged_ms = 0;
+    if (now - logged_ms > 60000) {
+      logged_ms = now;
+      ESP_LOGW(kTag, "sentinel: board not alive, no ping");
+    }
+    return;
+  }
   g_ping_due_ms = now + kPingMs;
   snprintf(url, sizeof(url), "https://hc-ping.com/%s", cfg.hc_uuid);
   const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr);
@@ -1004,6 +1026,11 @@ void Net_Test() {
 void Net_SentinelSet(bool on) {
   Lock l;
   g_hc_want = on;
+}
+
+void Net_SentinelAlive() {
+  Lock l;
+  g_alive_ms = millis();
 }
 
 bool Net_AccessRequest(char *ip, size_t cap, bool *local) {

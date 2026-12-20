@@ -320,7 +320,7 @@ bool uartInstall() {
   // Bytes reach the driver buffer after 1 idle symbol or 120 bytes in the FIFO.
   uart_set_rx_timeout(kUart, 1);
   uart_set_rx_full_threshold(kUart, 120);
-  return xTaskCreate(uartEventTask, "bgnet_uart", 3072, nullptr, configMAX_PRIORITIES - 1, nullptr) == pdPASS;
+  return xTaskCreate(uartEventTask, "bgnet_uart", 3072, nullptr, 4, nullptr) == pdPASS;
 }
 
 // Programs the UART with g_cfg and drops pending input.
