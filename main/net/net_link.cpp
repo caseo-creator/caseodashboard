@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "nvs_store.h"
 #include "sys_time.h"
 
@@ -473,7 +474,85 @@ esp_err_t sendPage(httpd_req_t *req, const char *note) {
   return httpd_resp_send(req, html, HTTPD_RESP_USE_STRLEN);
 }
 
-esp_err_t onGet(httpd_req_t *req) { return sendPage(req, ""); }
+// Settings page access, per client address (IPv4, network order), approved on the screen.
+constexpr uint32_t kAccessMs = 10 * 60 * 1000;  // after the last request
+constexpr uint32_t kAskMs = 60 * 1000;          // a request waits that long for an answer
+constexpr uint32_t kRefusedMs = 2 * 60 * 1000;  // no new request from a refused address meanwhile
+constexpr int kAllowedLen = 4;
+struct Allowed {
+  uint32_t ip, until;
+};
+Allowed g_allowed[kAllowedLen] = {};
+uint32_t g_ask_ip = 0, g_ask_ms = 0;
+uint32_t g_refused_ip = 0, g_refused_until = 0;
+
+enum Access { kAccessOk, kAccessWait, kAccessRefused };
+
+uint32_t peerIp(httpd_req_t *req) {
+  struct sockaddr_in6 a = {};
+  socklen_t n = sizeof(a);
+  if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&a, &n) != 0) return 0;
+  uint32_t ip = 0;
+  if (a.sin6_family == AF_INET) ip = ((struct sockaddr_in *)&a)->sin_addr.s_addr;
+  else if (a.sin6_family == AF_INET6) memcpy(&ip, (const uint8_t *)&a.sin6_addr + 12, 4);  // IPv4-mapped
+  return ip;
+}
+
+void ipText(char *out, size_t cap, uint32_t ip) {
+  const uint8_t *b = (const uint8_t *)&ip;
+  snprintf(out, cap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+}
+
+bool privateIp(uint32_t ip) {
+  const uint8_t *b = (const uint8_t *)&ip;
+  return b[0] == 10 || (b[0] == 172 && (b[1] & 0xF0) == 16) || (b[0] == 192 && b[1] == 168) || b[0] == 127;
+}
+
+// ask: a page request that may put up the question on the screen (not the form posts).
+Access access(uint32_t ip, bool ask) {
+  const uint32_t now = millis();
+  Lock l;
+  if (ip == 0) return kAccessRefused;
+  for (Allowed &a : g_allowed) {
+    if (a.ip == ip && (int32_t)(a.until - now) > 0) {
+      a.until = now + kAccessMs;
+      return kAccessOk;
+    }
+  }
+  if (ip == g_refused_ip && (int32_t)(g_refused_until - now) > 0) return kAccessRefused;
+  if (ask && (g_ask_ip != ip || now - g_ask_ms > kAskMs)) {  // the latest request replaces a waiting one
+    g_ask_ip = ip;
+    g_ask_ms = now;
+  }
+  return kAccessWait;
+}
+
+esp_err_t sendAccessPage(httpd_req_t *req, Access a, uint32_t ip) {
+  char addr[16], html[900];
+  ipText(addr, sizeof(addr), ip);
+  snprintf(html, sizeof(html),
+           "<!DOCTYPE html><html lang=fr><head><meta charset=utf-8>%s"
+           "<meta name=viewport content='width=device-width,initial-scale=1'><title>Ca&eacute;o - acc&egrave;s</title>"
+           "<style>body{font-family:sans-serif;margin:16px;max-width:560px;background:#0e1a22;color:#e8eef2}"
+           "a{color:#7cc4ff}</style></head><body><h2>Ca&eacute;o &mdash; r&eacute;glages</h2><p>%s</p>"
+           "<p><small>Adresse : %s</small></p><p><a href=/mouillage>Suivi du mouillage</a></p></body></html>",
+           a == kAccessWait ? "<meta http-equiv=refresh content='3;url=/'>" : "",
+           a == kAccessWait ? "Demande d'acc&egrave;s envoy&eacute;e : validez-la sur l'&eacute;cran du tableau de "
+                              "bord. Cette page s'ouvrira d&egrave;s l'accord."
+                            : "Acc&egrave;s refus&eacute;.",
+           addr);
+  httpd_resp_set_status(req, "403 Forbidden");
+  httpd_resp_set_type(req, "text/html");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  return httpd_resp_send(req, html, HTTPD_RESP_USE_STRLEN);
+}
+
+esp_err_t onGet(httpd_req_t *req) {
+  const uint32_t ip = peerIp(req);
+  const Access a = access(ip, true);
+  if (a != kAccessOk) return sendAccessPage(req, a, ip);
+  return sendPage(req, "");
+}
 
 int hexValue(char c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -523,6 +602,9 @@ void hcUuid(char *v) {
 }
 
 esp_err_t onSave(httpd_req_t *req) {
+  const uint32_t ip = peerIp(req);
+  const Access a = access(ip, false);
+  if (a != kAccessOk) return sendAccessPage(req, a, ip);
   char body[700];
   const int len = req->content_len < sizeof(body) - 1 ? (int)req->content_len : (int)sizeof(body) - 1;
   int got = 0;
@@ -576,6 +658,9 @@ esp_err_t onSave(httpd_req_t *req) {
 }
 
 esp_err_t onTest(httpd_req_t *req) {
+  const uint32_t ip = peerIp(req);
+  const Access a = access(ip, false);
+  if (a != kAccessOk) return sendAccessPage(req, a, ip);
   Net_Test();
   return sendPage(req, "Alerte test envoy&eacute;e (voir le t&eacute;l&eacute;phone).");
 }
@@ -871,11 +956,12 @@ void Net_AlarmCancel() {
   enqueue(r);
 }
 
-void Net_Notify(const char *title, const char *message) {
+void Net_Notify(const char *title, const char *message, const char *url) {
   Req r = {};
   r.type = kReqInfo;
   copyStr(r.title, sizeof(r.title), title);
   copyStr(r.msg, sizeof(r.msg), message);
+  if (url != nullptr) copyStr(r.url, sizeof(r.url), url);
   enqueue(r);
 }
 
@@ -890,4 +976,35 @@ void Net_Test() {
 void Net_SentinelSet(bool on) {
   Lock l;
   g_hc_want = on;
+}
+
+bool Net_AccessRequest(char *ip, size_t cap, bool *local) {
+  Lock l;
+  if (g_ask_ip == 0 || millis() - g_ask_ms > kAskMs) return false;
+  ipText(ip, cap, g_ask_ip);
+  *local = privateIp(g_ask_ip);
+  return true;
+}
+
+void Net_AccessAnswer(bool allow) {
+  const uint32_t now = millis();
+  Lock l;
+  if (g_ask_ip == 0) return;
+  if (allow) {
+    Allowed *slot = &g_allowed[0];  // the same address, else a free or expired slot, else the one ending first
+    for (Allowed &a : g_allowed) {
+      if (a.ip == g_ask_ip) {
+        slot = &a;
+        break;
+      }
+      if ((int32_t)(a.until - now) <= 0 || (int32_t)(a.until - slot->until) < 0) slot = &a;
+    }
+    slot->ip = g_ask_ip;
+    slot->until = now + kAccessMs;
+    if (g_refused_ip == g_ask_ip) g_refused_ip = 0;
+  } else {
+    g_refused_ip = g_ask_ip;
+    g_refused_until = now + kRefusedMs;
+  }
+  g_ask_ip = 0;
 }

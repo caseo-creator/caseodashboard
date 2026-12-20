@@ -56,6 +56,8 @@ struct Data {
 };
 extern Data g_data;
 extern bool g_demo;  // true: simulated values
+enum class PosSource { kNone, kN2k, kGnss };  // where g_data.lat / lon come from
+extern PosSource g_pos_source;
 
 void beep();  // short touch feedback (if a buzzer is fitted)
 
@@ -186,8 +188,12 @@ void n2kDebugRefresh();
 void netBuild(lv_obj_t *tile);
 void netShow();
 void netRefresh();
-enum class DebugPage { kN2k, kBgNet, kNet };
-constexpr int kDebugViewCount = 3;
+// Board GNSS receiver (ui_page_gnss.cpp).
+void gnssBuild(lv_obj_t *tile);
+void gnssShow();
+void gnssRefresh();
+enum class DebugPage { kN2k, kBgNet, kNet, kGnss };
+constexpr int kDebugViewCount = 4;
 void showDebugPage(DebugPage page);
 void showSettingsPage();
 
@@ -209,12 +215,13 @@ struct DebugList {
   lv_obj_t *box;    // scrollable rows
   lv_obj_t *count;  // number of entries, next to the title
   int cols, rows;
-  int32_t widths[4];
-  bool right[4];
+  int32_t widths[6];
+  bool right[6];
 };
 DebugList debugList(lv_obj_t *right, const char *title, int cols, const char *const *headers, const int32_t *widths,
                     const bool *right_aligned);
-void debugListRow(DebugList &list, int index, const char *const *cells);
+// color: text color of the row (nullptr: the theme's).
+void debugListRow(DebugList &list, int index, const char *const *cells, const lv_color_t *color = nullptr);
 void debugListEnd(DebugList &list, int count);  // hides the rows from `count` on
 void debugAge(char *out, size_t cap, uint32_t age_ms);  // "0.4 s", "12 s", "5 min", "2 h"
 struct DebugRate {  // per second rate of a counter, over 2 s windows

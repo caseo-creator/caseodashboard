@@ -40,6 +40,7 @@ lv_obj_t *makeRow(lv_obj_t *parent, const DebugList &L) {
   lv_obj_set_size(r, LV_PCT(100), LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_column(r, 6, 0);
+  lv_obj_set_clickable(r, false);  // a tap goes to the list (the GNSS page switches its view on it)
   for (int i = 0; i < L.cols; i++) makeCell(r, L.widths[i], L.right[i]);
   return r;
 }
@@ -170,7 +171,7 @@ DebugList debugList(lv_obj_t *right, const char *title, int cols, const char *co
   return L;
 }
 
-void debugListRow(DebugList &L, int index, const char *const *cells) {
+void debugListRow(DebugList &L, int index, const char *const *cells, const lv_color_t *color) {
   while (L.rows <= index) {
     makeRow(L.box, L);
     L.rows++;
@@ -178,6 +179,8 @@ void debugListRow(DebugList &L, int index, const char *const *cells) {
   lv_obj_t *row = lv_obj_get_child(L.box, index);
   lv_obj_set_hidden(row, false);
   for (int i = 0; i < L.cols; i++) setText(lv_obj_get_child(row, i), cells[i]);
+  if (color != nullptr) lv_obj_set_style_text_color(row, *color, 0);
+  else lv_obj_remove_local_style_prop(row, LV_STYLE_TEXT_COLOR, 0);
 }
 
 void debugListEnd(DebugList &L, int count) {

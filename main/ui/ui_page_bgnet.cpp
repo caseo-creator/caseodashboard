@@ -189,8 +189,8 @@ void bgnetRefresh() {
     } else if (tx.sent == 0) {
       snprintf(buf, sizeof(buf), tx.no_data > 0 ? "pas de donnée" : "attente");
     } else {  // frames sent, read-backs missing or corrupted
-      snprintf(buf, sizeof(buf), "%lu / coll. %lu", (unsigned long)tx.sent, (unsigned long)tx.collisions);
-      error = tx.collisions > tx.echo_ok;
+      snprintf(buf, sizeof(buf), "%lu / err. %lu", (unsigned long)tx.sent, (unsigned long)tx.errors);
+      error = BgNet_TxError();
     }
     setText(s_wind_state, buf);
     if (error) lv_obj_set_style_text_color(s_wind_state, lv_color_hex(palette().port), 0);

@@ -68,6 +68,8 @@ uint32_t g_suppressed = 0;
 // Wind transmission (see bgnet.h). g_wind and g_tx under g_mux.
 BgNetWind g_wind = {NAN, NAN, NAN, NAN, NAN};
 std::atomic<bool> g_wind_tx{false};
+uint32_t g_demo_wind_ms = 0;  // last BgNet_SetDemoWind, 0: never
+constexpr uint32_t kDemoWindHoldMs = 2000;
 BgNetTxStats g_tx = {};
 int64_t g_last_rx_us = 0;       // esp_timer time of the last received byte
 uint8_t g_echo[64];             // last frame sent, waiting for its read-back
@@ -487,6 +489,13 @@ void printFrame(const uint8_t *f, size_t size, bool seeded, uint32_t ms, int64_t
   if (f[3] == 0x01) printRecords(f + 5, size);
 }
 
+// Our frame not read back, or read back corrupted. Under g_mux.
+void txFailed(uint32_t now) {
+  g_tx.errors++;
+  g_tx.last_error_ms = now != 0 ? now : 1;
+  g_echo_len = 0;
+}
+
 // A frame from the wind processor address: our own read-back, or another wind processor (transmission stopped).
 void checkWindFrame(const uint8_t *f, size_t total) {
   const uint32_t now = millis();
@@ -552,10 +561,7 @@ size_t buildWindFrame(const BgNetWind &w, uint8_t *f, size_t cap) {
 void windTx() {
   const uint32_t now = millis();
   portENTER_CRITICAL(&g_mux);
-  if (g_echo_len != 0 && now - g_echo_ms > kEchoTimeoutMs) {  // no read-back: collision, or no transmitter
-    g_tx.collisions++;
-    g_echo_len = 0;
-  }
+  if (g_echo_len != 0 && now - g_echo_ms > kEchoTimeoutMs) txFailed(now);  // no read-back: collision, no driver
   const bool waiting_echo = g_echo_len != 0;
   const BgNetWind w = g_wind;
   portEXIT_CRITICAL(&g_mux);
@@ -623,6 +629,11 @@ void parse() {
       drop(total);
     } else {
       g_bad_body++;
+      if (g_buf[1] == BGNET_WIND_ADDRESS) {  // our frame read back corrupted (collision)
+        portENTER_CRITICAL(&g_mux);
+        if (g_echo_len != 0) txFailed(millis());
+        portEXIT_CRITICAL(&g_mux);
+      }
       drop(1);  // header checksum matched by chance, or corrupted body: resync
       g_resync_bytes++;
     }
@@ -807,8 +818,17 @@ void BgNet_GetStats(BgNetStats *out) {
 }
 
 void BgNet_SetWind(const BgNetWind &wind) {
+  const uint32_t now = millis();
+  portENTER_CRITICAL(&g_mux);
+  if (g_demo_wind_ms == 0 || now - g_demo_wind_ms > kDemoWindHoldMs) g_wind = wind;
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void BgNet_SetDemoWind(const BgNetWind &wind) {
+  const uint32_t now = millis();
   portENTER_CRITICAL(&g_mux);
   g_wind = wind;
+  g_demo_wind_ms = now == 0 ? 1 : now;
   portEXIT_CRITICAL(&g_mux);
 }
 
@@ -825,6 +845,13 @@ void BgNet_SetWindTx(bool on) {
 }
 
 bool BgNet_WindTxEnabled() { return g_wind_tx; }
+
+bool BgNet_TxError() {
+  portENTER_CRITICAL(&g_mux);
+  const uint32_t ms = g_tx.last_error_ms;
+  portEXIT_CRITICAL(&g_mux);
+  return ms != 0 && millis() - ms < 5000;
+}
 
 void BgNet_GetTxStats(BgNetTxStats *out) {
   portENTER_CRITICAL(&g_mux);

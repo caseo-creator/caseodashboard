@@ -217,12 +217,17 @@ struct BgNetWind {  // NAN = not available
 };
 // Latest wind to send (called from the bus task with the NMEA2000 values).
 void BgNet_SetWind(const BgNetWind &wind);
+// Demo wind (UI, demo mode, called often): replaces the NMEA2000 values for 2 s after each call, so that the
+// transmission and its read-back can be tried without wind instruments.
+void BgNet_SetDemoWind(const BgNetWind &wind);
 void BgNet_SetWindTx(bool on);  // UI; refused (stays off) while another wind processor is on the bus
 bool BgNet_WindTxEnabled();
+bool BgNet_TxError();  // a frame was not read back correctly in the last 5 s (header B&G indicator in error)
 struct BgNetTxStats {
   uint32_t sent;        // frames written to the UART
   uint32_t echo_ok;     // read back identical
-  uint32_t collisions;  // read back missing or corrupted
+  uint32_t errors;      // read back missing or corrupted (transmission errors)
+  uint32_t last_error_ms;  // millis() of the last one, 0: none
   uint32_t deferred;    // send time reached while the bus was busy (sent a little later)
   uint32_t no_data;     // send time reached without any fresh wind value
   uint32_t last_sent_ms;

@@ -29,8 +29,9 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 - **Trip statistics**: a trip starts automatically when the boat moves 100 m away and ends after 5 minutes within a
   30 m circle; departure, duration, distance, average / max SOG and STW, average / max TWS. The last trip is kept in
   flash.
-- **Top bar**: page arrows, title (tap: wind page, double tap: settings), local time (France, CET / CEST) set from the bus (PGN 126992, 129029, 129033, or as a last resort
-  129793 from the AIS base stations; the source is shown on the NMEA2000 debug page), NMEA2000 (N2) and
+- **Top bar**: page arrows, title (tap: wind page, double tap: settings), local time (France, CET / CEST) set from the bus (PGN 126992, 129029, 129033, then the board GNSS receiver if
+  fitted, or as a last resort 129793 from the AIS base stations; the source is shown on the NMEA2000 and GNSS debug
+  pages), NMEA2000 (N2) and
   B&G Network (BG) link badges (green: receiving, grey: no traffic, blinking red: error), theme button.
 - **Themes**: dark, sun (light) and red night mode; backlight setting.
 - **Demo mode** (Settings, kept in flash): simulated data, to try the interface without a boat.
@@ -41,12 +42,20 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
   - **B&G Network**: baud rate, parity, stop bits and RX / TX polarity changed live (saved in flash), frame, byte
     and error counters, the decoded pilot state, and the lists of the source addresses, message types and data
     channels seen on the bus with their counters and last values; switch of the wind transmission, with the frames
-    sent and the collisions.
+    sent and the transmission errors;
+  - **GNSS** (LC76G receiver on the I2C bus, optional): module state, fix (2D / 3D / DGPS), position, altitude,
+    SOG / COG, UTC, the sources used for the position and the clock, satellites used / in view per constellation,
+    HDOP / PDOP / VDOP, estimated error (GST), sentence and error counters, a sky view of the satellites (colour per
+    constellation, filled when used in the fix; a tap switches to the list of the satellites and signals — L1 / L5,
+    E1 / E5a, B1I / B2a... — in the same colours, with elevation, azimuth, SNR and use in the fix), and the NMEA sentences received.
+- **Board GNSS receiver (optional)**: position, SOG and COG are taken from it when the NMEA2000 bus gives none, and
+  the clock when no better bus source is heard.
 - **Bus bridge (experimental, off at every start-up)**:
   - B&G Network → NMEA2000: rudder angle (PGN 127245), pilot mode and locked heading (127237), pilot compass heading
     (127250), data the ACP2 does not give on its NMEA0183 output. A PGN already sent by another device is not sent.
   - NMEA2000 → B&G Network: AWA, AWS, TWA, TWS and TWD (magnetic) sent as the wind processor (address 0x05) every
-    500 ms, when the bus is idle; every frame is read back to detect collisions, and the transmission stops if
+    500 ms, when the bus is idle; every frame is read back: a missing or corrupted read-back counts as a transmission error and turns the header
+    B&G indicator to error for 5 s (demo mode included, which sends the simulated wind), and the transmission stops if
     another wind processor is heard. Encoding from the captured frames of
     [pyfastnet](https://github.com/ghotihook/pyfastnet).
 - B&G Network frames can be printed on the serial console with millisecond timestamps (`BGNET_DEBUG_TRACES`).
@@ -62,6 +71,10 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
 | Settings | NMEA2000 debug | B&G Network debug |
 |---|---|---|
 | ![](docs/screenshots/settings.png) | ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
+
+| GNSS debug |
+|---|
+| ![](docs/screenshots/gnss.png) |
 
 
 The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, demo mode).
@@ -97,13 +110,14 @@ The alarm is sent through [Pushover](https://pushover.net) (paid app, one-time p
 1. Install the Pushover app on the phone and create an account: the **User key** is shown on pushover.net.
 2. On pushover.net, create an application (*Create an Application/API Token*): this gives the **API token**.
 3. On the phone, connected to the same network as the board, open `http://<board IP>/` (the address is shown on the
-   network page) and paste both keys, then **Envoyer une alerte test**.
+   network page) and paste both keys, then **Envoyer une alerte test**. The board first asks on its screen whether
+   to allow this address (see below).
 
 Messages sent:
 
 - **Dragging / GPS lost**: emergency priority, repeated every minute for up to 3 hours until acknowledged in the app
   or on the screen, sound "siren"; distance, radius, TWS, depth, and a map link to the boat position.
-- **Watch armed** (with the radius): low priority, no sound.
+- **Watch armed**: low priority, no sound; radius, anchor position and a map link.
 - Acknowledging or raising the anchor on the screen cancels the repetitions on the phone.
 
 On an iPhone, allow **Critical Alerts** for Pushover (iOS Settings → Notifications → Pushover, and in the Pushover
@@ -113,8 +127,8 @@ app.
 ### Remote tracking web page
 
 The board serves `http://<board IP>/mouillage`: state of the watch, swing circle and track, distance, maximum
-distance, bearing from the anchor, time since armed, depth, TWS / TWD, AWS, SOG, HDG, boat and anchor positions with
-a map link. It refreshes every 5 s and turns red when the board stops answering.
+distance, bearing from the anchor, time since armed, depth, TWS / TWD, AWS, SOG, HDG, boat and anchor positions,
+each with a map link. It refreshes every 5 s and turns red when the board stops answering.
 
 Every Pushover message ends with two links to this page:
 
@@ -125,8 +139,13 @@ Every Pushover message ends with two links to this page:
   fixed address (dynamic DNS name...).
 
 The internet link only works if the boat router forwards that port to the board; it does not work behind a 4G
-carrier NAT (the public IP shown by ipify is then not the router's own WAN address). The pages have **no password**:
-whoever knows the public address can see the boat position and open the alert settings page.
+carrier NAT (the public IP shown by ipify is then not the router's own WAN address). The tracking page has **no
+password**: whoever knows the public address can see the boat position.
+
+The alert settings page (`http://<board IP>/`) has no password either, but it only opens to approved addresses: a
+request from an unknown address brings up a question on the board screen, over any page, with the address and
+whether it comes from the boat network or the internet. **Autoriser** opens the page to that address for 10 minutes
+after its last request; **Refuser** blocks it for 2 minutes. The phone page waits and opens by itself once allowed.
 
 <img src="docs/screenshots/anchor_web.png" width="320" alt="Anchor web page">
 
@@ -167,6 +186,12 @@ The WiFi password and the Pushover and healthchecks.io keys are entered at run t
   change `BGNET_BAUD` in `main/bus/bgnet.h`). Transmission (wind only, see the bus bridge) on GPIO6, through the
   non-inverting stage of the interface board: TX polarity "Normale" by default; set `BGNET_TX_INVERTED` to 1 in
   `main/bus/bgnet.h` for a transistor stage driven directly by GPIO6.
+- **GNSS** (optional): Quectel LC76G module (Waveshare LC76G GNSS Module) on the board I2C connector (SDA GPIO8,
+  SCL GPIO9, shared with the touch panel and the IO expander; 3.3 V). Read at 100 kHz with the Quectel I2C protocol
+  (addresses 0x50 / 0x54 / 0x58); detected at start-up and looked for again every 5 s. Each poll (every 200 ms,
+  about 25 ms) holds the bus: a touch panel transfer between two steps makes the module drop the request and stop
+  filling its output buffer. A failed poll is followed by a one-byte write to 0x50, 0x54 or 0x58 to clear a
+  half-done request. The module does not answer at 400 kHz.
 
 ### Interface board (CaseoDashExtension)
 
@@ -230,8 +255,8 @@ First validation on board (December 2026), with the B&G ACP2 pilot computer and 
 | B&G Network transmission (wind) | not tested yet |
 
 The transmissions are off at every start-up and are switched on from the debug pages: the NMEA2000 page shows the
-state of each PGN sent and the transmission errors, the B&G Network page the frames sent and the collisions
-(frames not read back intact).
+state of each PGN sent and the transmission errors, the B&G Network page the frames sent and the transmission errors
+(frames not read back intact), also shown by the header B&G indicator.
 
 ## Building
 
@@ -263,7 +288,8 @@ idf.py -p /dev/ttyACM0 flash monitor
   - `bus/`: `n2k_data.*` standard NMEA2000 PGNs decoded into smoothed values with timeouts, true wind computed from
     the apparent wind and the boat speed; `n2k_extra.*`, `n2k_time.*`: link state, sea temperature, clock;
     `n2k_stats.*`, `n2k_pgn_names.cpp`, `n2k_debug.*`: NMEA2000 diagnostics; `bgnet*`: B&G Network listener, line
-    settings, statistics and wind transmission; `bus_bridge.*`: B&G Network ↔ NMEA2000 bridge;
+    settings, statistics and wind transmission; `bus_bridge.*`: B&G Network ↔ NMEA2000 bridge; `gnss.*`: LC76G
+    receiver on the I2C bus (Quectel I2C protocol, NMEA decoding);
   - `nav/`: tide predictions (`tides*`), trip statistics (`trip.*`), wind history for the trend and performance pages
     (`wind_history.*`), anchor watch (`anchor.*`);
   - `net/`: WiFi link, Pushover messages, healthchecks.io sentinel and settings web page (`net_link.*`), anchor

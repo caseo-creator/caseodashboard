@@ -43,6 +43,7 @@
 #include "n2k_stats.h"
 #include "bus_bridge.h"
 #include "net_link.h"
+#include "gnss.h"
 
 namespace {
 
@@ -113,6 +114,7 @@ void start() {
 #endif
 
   BgNet_Begin(BGNET_DEBUG_TRACES);
+  Gnss_Begin();  // LC76G on the I2C bus, if connected (after N2kTime_Attach: it sets the clock too)
   ESP_LOGI(kTag, "ready (internal RAM free %u, largest block %u; PSRAM free %u)",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),

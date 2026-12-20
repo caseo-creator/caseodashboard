@@ -42,6 +42,7 @@ let last=0,j=null;
 const f=(v,d,u)=>v==null?'&mdash;':v.toFixed(d)+(u||''),M=v=>v==null?'&mdash;':v>=10000?(v/1000).toFixed(1)+' km':v.toFixed(0)+' m';
 function dur(s){if(s==null)return'inconnue (red&eacute;marrage)';const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+String(m).padStart(2,'0'):m+' min'}
 function pos(a,o){if(a==null)return'&mdash;';const g=(x,p,n)=>{const d=Math.abs(x);return Math.floor(d)+'&deg;'+(d%1*60).toFixed(3)+"' "+(x<0?n:p)};return g(a,'N','S')+'<br>'+g(o,'E','W')}
+function carte(a,o){return a==null?'':'<br><a href="https://maps.google.com/?q='+a.toFixed(6)+','+o.toFixed(6)+'">carte</a>'}
 function step(v){const e=Math.pow(10,Math.floor(Math.log10(v/4)));for(const m of[1,2,2.5,5,10])if(v/(m*e)<=4)return Math.max(m*e,5);return 10*e}
 function draw(){
  const c=document.getElementById('c'),d=window.devicePixelRatio||1,W=c.clientWidth;c.width=W*d;c.height=W*d;
@@ -64,8 +65,8 @@ function show(){
  const r=[];if(j.st){r.push(['Distance &agrave; l\'ancre',M(j.d)+(j.pos?'':' (GPS ?)')],['Rayon',f(j.r,0,' m')],['Distance max',M(j.max)],
   ['Rel&egrave;vement depuis l\'ancre',f(j.b,0,'&deg;')],['Dur&eacute;e',dur(j.age)])}
  r.push(['Fond',f(j.depth,1,' m')],['TWS / TWD',f(j.tws,0,' nd')+' / '+f(j.twd,0,'&deg;')],['AWS',f(j.aws,0,' nd')],['SOG',f(j.sog,1,' nd')],['HDG',f(j.hdg,0,'&deg;')],
-  ['Bateau',pos(j.blat,j.blon)]);
- if(j.st)r.push(['Ancre',pos(j.lat,j.lon)+'<br><a href="https://maps.google.com/?q='+j.lat.toFixed(6)+','+j.lon.toFixed(6)+'">carte</a>']);
+  ['Bateau',pos(j.blat,j.blon)+carte(j.blat,j.blon)]);
+ if(j.st)r.push(['Ancre',pos(j.lat,j.lon)+carte(j.lat,j.lon)]);
  document.getElementById('t').innerHTML=r.map(a=>'<tr><td>'+a[0]+'</td><td>'+a[1]+'</td></tr>').join('');draw()}
 async function load(){try{const q=await fetch('/mouillage.json',{cache:'no-store'});j=await q.json();last=Date.now();show()}catch(e){}}
 setInterval(()=>{const a=last?Math.round((Date.now()-last)/1000):null;document.getElementById('u').innerHTML=a==null?'Carte injoignable':a>15?'<b style="color:#ff6b6b">Pas de nouvelles depuis '+a+' s</b>':'Mis &agrave; jour il y a '+a+' s'},1000);

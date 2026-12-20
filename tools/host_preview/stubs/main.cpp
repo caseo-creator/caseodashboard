@@ -71,6 +71,9 @@ int main() {
   ui::showDebugPage(ui::DebugPage::kNet);
   run(1000);
   save("net.raw");
+  ui::showDebugPage(ui::DebugPage::kGnss);
+  run(3000);
+  save("gnss.raw");
   // Anchor page: watch armed at the demo boat position; the boat sails away: alarm after ~15 s (page shown by it).
   lv_tileview_set_tile_by_index(tv, 4, 0, LV_ANIM_OFF);
   run(500);

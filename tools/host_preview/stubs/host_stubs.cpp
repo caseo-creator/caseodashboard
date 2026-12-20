@@ -38,13 +38,15 @@ void BgNet_GetStats(BgNetStats *s) {  // the traces of the real bus: an ACP2 pil
 bool BgNet_Rudder(float *) { return false; }
 // Transmissions shown as running (debug page captures).
 void BgNet_SetWind(const BgNetWind &) {}
+void BgNet_SetDemoWind(const BgNetWind &) {}
 void BgNet_SetWindTx(bool) {}
 bool BgNet_WindTxEnabled() { return true; }
+bool BgNet_TxError() { return false; }
 void BgNet_GetTxStats(BgNetTxStats *t) {
   *t = {};
   t->sent = 1234;
   t->echo_ok = 1230;
-  t->collisions = 4;
+  t->errors = 4;
   t->last_sent_ms = millis();
 }
 void Bridge_SetN2kTx(bool) {}
@@ -69,6 +71,62 @@ void N2kTime_Attach(tNMEA2000 &) {}
 bool N2kTime_IsSet() { return false; }
 uint32_t N2kTime_SourcePgn() { return 129033; }
 bool N2kTime_Local(struct tm *) { return false; }
+void N2kTime_SetFromGnss(uint16_t, double) {}
+
+// Board GNSS receiver: a plausible fix, for the debug page picture.
+#include <math.h>
+#include "gnss.h"
+void Gnss_Begin() {}
+void Gnss_Get(GnssInfo *g) {
+  *g = {};
+  g->present = true;
+  g->bytes = 183245;
+  g->sentences = 2861;
+  g->bad_checksum = 2;
+  g->last_data_ms = millis();
+  g->fix = true;
+  g->quality = 1;
+  g->mode = 3;
+  g->sats_used = 18;
+  g->lat = 49.37712;
+  g->lon = -1.79043;
+  g->alt = 14.2f;
+  g->geoid = 47.1f;
+  g->hdop = 0.72f;
+  g->pdop = 1.21f;
+  g->vdop = 0.97f;
+  g->sog = 6.3f;
+  g->cog = 218.0f;
+  g->magvar = NAN;
+  g->err_lat = 1.1f;
+  g->err_lon = 0.9f;
+  g->err_alt = 2.4f;
+  g->time_ok = true;
+  g->year = 2026, g->month = 12, g->day = 19, g->hour = 9, g->minute = 47, g->second = 12;
+  const struct { char sys; uint8_t sig; uint16_t prn; int16_t el, az, snr; bool used; } k[] = {
+      {'G', 1, 5, 62, 118, 44, true},  {'G', 7, 5, 62, 118, 41, true},  {'G', 1, 13, 48, 251, 42, true},
+      {'G', 1, 15, 33, 67, 39, true},  {'G', 7, 15, 33, 67, 37, true},  {'G', 1, 24, 21, 305, 35, true},
+      {'G', 1, 29, 8, 164, 27, false}, {'E', 7, 4, 55, 92, 43, true},   {'E', 1, 4, 55, 92, 40, true},
+      {'E', 7, 11, 39, 203, 40, true}, {'E', 7, 19, 27, 318, 36, true}, {'E', 7, 36, 12, 40, -1, false},
+      {'C', 1, 21, 44, 140, 41, true}, {'C', 5, 21, 44, 140, 38, true}, {'C', 1, 26, 30, 271, 38, true},
+      {'C', 1, 45, 17, 59, 33, true},  {'R', 1, 7, 51, 300, 38, true},  {'R', 1, 8, 36, 22, 36, true},
+      {'R', 1, 22, 9, 190, 24, false}, {'J', 1, 3, 18, 110, 34, true},
+  };
+  for (const auto &s : k) {
+    GnssSat &o = g->sats[g->sat_count++];
+    o = {s.sys, s.sig, s.prn, s.el, s.az, s.snr, s.used, 0};
+  }
+  const char *const types[] = {"GNRMC", "GNGGA", "GNGSA", "GPGSV", "GLGSV", "GAGSV", "GBGSV", "GQGSV", "GNVTG",
+                               "GNGLL", "GNGST", "GNZDA"};
+  for (const char *t : types) {
+    GnssType &o = g->types[g->type_count++];
+    snprintf(o.id, sizeof(o.id), "%s", t);
+    o.count = 238;
+    o.last_ms = millis() - 400;
+  }
+}
+bool Gnss_Position(double *, double *) { return false; }
+bool Gnss_Motion(float *, float *) { return false; }
 namespace N2K {
 float A_HDG = 0.2f, A_WIND = 0.2f;
 float hdgMagSmoothed() { return 0; } float cogSmoothed() { return 0; } float sogSmoothed() { return 0; }
@@ -121,9 +179,11 @@ void Net_StartScan() {}
 int Net_ScanResults(char (*)[33], int) { return 0; }
 void Net_AlarmRaise(const char *, const char *, const char *) {}
 void Net_AlarmCancel() {}
-void Net_Notify(const char *, const char *) {}
+void Net_Notify(const char *, const char *, const char *) {}
 void Net_Test() {}
 void Net_SentinelSet(bool) {}
+bool Net_AccessRequest(char *, size_t, bool *) { return false; }
+void Net_AccessAnswer(bool) {}
 
 // Anchor web page (anchor_web.h): no web server on the host.
 #include "anchor_web.h"

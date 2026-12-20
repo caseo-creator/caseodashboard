@@ -33,8 +33,9 @@ GNSS) et au bus **B&G Network** (calculateur de pilote) par une petite carte d'i
   après 5 minutes dans un cercle de 30 m ; départ, durée, distance, SOG et STW moyennes / max, TWS moyen / max. La
   dernière sortie est gardée en mémoire flash.
 - **Barre du haut** : flèches de page, titre (appui : page vent, double appui : réglages), heure locale (France,
-  CET / CEST) réglée depuis le bus (PGN 126992, 129029, 129033, ou en dernier recours 129793 des stations de base AIS ;
-  la source est indiquée sur la page de diagnostic NMEA2000), voyants de liaison NMEA2000 (N2) et B&G Network (BG)
+  CET / CEST) réglée depuis le bus (PGN 126992, 129029, 129033, puis le récepteur GNSS de la carte s'il est
+  branché, ou en dernier recours 129793 des stations de base AIS ; la source est indiquée sur les pages de diagnostic
+  NMEA2000 et GNSS), voyants de liaison NMEA2000 (N2) et B&G Network (BG)
   (vert : réception, gris : pas de trafic, rouge clignotant : erreur), bouton de thème.
 - **Thèmes** : sombre, soleil (clair) et nuit rouge ; réglage du rétroéclairage.
 - **Mode démo** (Réglages, gardé en mémoire flash) : données simulées, pour essayer l'interface sans bateau.
@@ -46,14 +47,23 @@ GNSS) et au bus **B&G Network** (calculateur de pilote) par une petite carte d'i
   - **B&G Network** : débit, parité, bits de stop et polarité RX / TX modifiables en direct (enregistrés en flash),
     compteurs de trames, d'octets et d'erreurs, état décodé du pilote, et listes des adresses sources, types de
     messages et canaux de données vus sur le bus avec leurs compteurs et dernières valeurs ; interrupteur de l'émission
-    du vent, avec les trames émises et les collisions.
+    du vent, avec les trames émises et les erreurs d'émission ;
+  - **GNSS** (récepteur LC76G sur le bus I2C, facultatif) : état du module, fix (2D / 3D / DGPS), position,
+    altitude, SOG / COG, heure UTC, sources utilisées pour la position et l'horloge, satellites utilisés / en vue par
+    constellation, HDOP / PDOP / VDOP, erreur estimée (GST), compteurs de phrases et d'erreurs, vue du ciel des
+    satellites (couleur par constellation, plein quand utilisé dans le fix ; un toucher passe à la liste des
+    satellites et signaux — L1 / L5, E1 / E5a, B1I / B2a... — dans les mêmes couleurs, avec élévation, azimut, SNR et utilisation dans le
+    fix), et les phrases NMEA reçues.
+- **Récepteur GNSS de la carte (facultatif)** : la position, la SOG et le COG en viennent quand le bus NMEA2000 n'en
+  donne pas, et l'horloge quand aucune meilleure source du bus n'est entendue.
 - **Passerelle entre les bus (expérimentale, coupée à chaque démarrage)** :
   - B&G Network → NMEA2000 : angle de barre (PGN 127245), mode du pilote et cap verrouillé (127237), cap compas du
     pilote (127250), données que l'ACP2 ne donne pas sur sa sortie NMEA0183. Un PGN déjà émis par un autre appareil
     n'est pas émis.
   - NMEA2000 → B&G Network : AWA, AWS, TWA, TWS et TWD (magnétique) émis comme le processeur de vent (adresse 0x05)
-    toutes les 500 ms, quand le bus est libre ; chaque trame est relue pour détecter les collisions, et l'émission
-    s'arrête si un autre processeur de vent est entendu. Codage d'après les trames capturées de
+    toutes les 500 ms, quand le bus est libre ; chaque trame est relue : une relecture absente ou corrompue compte
+    comme erreur d'émission et passe l'indicateur B&G du bandeau en erreur pendant 5 s (mode démo compris, qui émet
+    le vent simulé), et l'émission s'arrête si un autre processeur de vent est entendu. Codage d'après les trames capturées de
     [pyfastnet](https://github.com/ghotihook/pyfastnet).
 - Les trames B&G Network peuvent être affichées sur la console série, horodatées à la milliseconde
   (`BGNET_DEBUG_TRACES`).
@@ -69,6 +79,10 @@ GNSS) et au bus **B&G Network** (calculateur de pilote) par une petite carte d'i
 | Réglages | Diagnostic NMEA2000 | Diagnostic B&G Network |
 |---|---|---|
 | ![](docs/screenshots/settings.png) | ![](docs/screenshots/n2k.png) | ![](docs/screenshots/bgnet.png) |
+
+| Diagnostic GNSS |
+|---|
+| ![](docs/screenshots/gnss.png) |
 
 Les captures sont rendues sur PC par `tools/host_preview` (même code LVGL, mode démo).
 
@@ -106,14 +120,15 @@ jours).
    pushover.net.
 2. Sur pushover.net, créer une application (*Create an Application/API Token*) : cela donne l'**API token**.
 3. Sur le téléphone, connecté au même réseau que la carte, ouvrir `http://<IP de la carte>/` (l'adresse est affichée
-   sur la page réseau), coller les deux clés, puis **Envoyer une alerte test**.
+   sur la page réseau), coller les deux clés, puis **Envoyer une alerte test**. La carte demande d'abord sur son
+   écran s'il faut autoriser cette adresse (voir plus bas).
 
 Messages envoyés :
 
 - **Dérapage / GPS perdu** : priorité urgence, répété toutes les minutes pendant 3 heures au plus, jusqu'à
   l'acquittement dans l'application ou à l'écran, son « siren » ; distance, rayon, TWS, fond, et lien vers la carte à
   la position du bateau.
-- **Veille armée** (avec le rayon) : priorité basse, sans son.
+- **Veille armée** : priorité basse, sans son ; rayon, position de l'ancre et lien vers la carte.
 - Acquitter ou lever l'ancre à l'écran arrête les répétitions sur le téléphone.
 
 Sur iPhone, autoriser les **Alertes critiques** pour Pushover (Réglages iOS → Notifications → Pushover, et dans
@@ -124,7 +139,7 @@ critiques se règle dans l'application Pushover.
 
 La carte sert `http://<IP de la carte>/mouillage` : état de la veille, cercle d'évitage et trace, distance, distance
 maximale, relèvement depuis l'ancre, durée depuis l'armement, fond, TWS / TWD, AWS, SOG, HDG, positions du bateau et
-de l'ancre avec un lien vers la carte. Elle se rafraîchit toutes les 5 s et passe au rouge quand la carte ne répond
+de l'ancre, chacune avec un lien vers la carte. Elle se rafraîchit toutes les 5 s et passe au rouge quand la carte ne répond
 plus.
 
 Chaque message Pushover se termine par deux liens vers cette page :
@@ -136,9 +151,14 @@ Chaque message Pushover se termine par deux liens vers cette page :
   `http://{ip}:8080`), ou une adresse fixe (nom DNS dynamique...).
 
 Le lien internet ne marche que si le routeur du bord redirige ce port vers la carte ; il ne marche pas derrière le NAT
-d'un opérateur 4G (l'IP publique donnée par ipify n'est alors pas l'adresse WAN du routeur). Les pages n'ont **pas de
-mot de passe** : quiconque connaît l'adresse publique peut voir la position du bateau et ouvrir la page des réglages
-des alertes.
+d'un opérateur 4G (l'IP publique donnée par ipify n'est alors pas l'adresse WAN du routeur). La page de suivi n'a **pas
+de mot de passe** : quiconque connaît l'adresse publique peut voir la position du bateau.
+
+La page des réglages des alertes (`http://<IP de la carte>/`) n'a pas de mot de passe non plus, mais elle ne s'ouvre
+qu'aux adresses autorisées : une demande depuis une adresse inconnue affiche une question sur l'écran de la carte, par
+dessus n'importe quelle page, avec l'adresse et sa provenance (réseau du bord ou internet). **Autoriser** ouvre la
+page à cette adresse pendant 10 minutes après sa dernière requête ; **Refuser** la bloque 2 minutes. La page du
+téléphone patiente et s'ouvre d'elle-même après l'accord.
 
 <img src="docs/screenshots/anchor_web.png" width="320" alt="Page web de suivi du mouillage">
 
@@ -182,6 +202,13 @@ mémoire flash de la carte (NVS) ; la page web ne les réaffiche jamais en entie
   diagnostic, ou changer `BGNET_BAUD` dans `main/bus/bgnet.h`). Émission (vent seulement, voir la passerelle) sur
   GPIO6, par l'étage non inverseur de la carte d'interface : polarité TX « Normale » par défaut ; mettre
   `BGNET_TX_INVERTED` à 1 dans `main/bus/bgnet.h` pour un étage à transistor piloté directement par GPIO6.
+- **GNSS** (facultatif) : module Quectel LC76G (Waveshare LC76G GNSS Module) sur le connecteur I2C de la carte
+  (SDA GPIO8, SCL GPIO9, partagé avec le tactile et l'extension d'E/S ; 3,3 V). Lu à 100 kHz avec le protocole I2C
+  de Quectel (adresses 0x50 / 0x54 / 0x58) ; détecté au démarrage et recherché de nouveau toutes les 5 s. Chaque
+  interrogation (toutes les 200 ms, environ 25 ms) réserve le bus : un échange du tactile entre deux étapes fait
+  abandonner la requête au module, qui cesse alors de remplir son tampon de sortie. Après une interrogation ratée,
+  une écriture d'un octet à 0x50, 0x54 ou 0x58 débloque une requête restée à moitié faite. Le module ne répond pas
+  à 400 kHz.
 
 ### Carte d'interface (CaseoDashExtension)
 
@@ -246,8 +273,8 @@ Première validation à bord (décembre 2026), avec le calculateur de pilote B&G
 | Émission B&G Network (vent) | pas encore essayée |
 
 Les émissions sont coupées à chaque démarrage et s'activent depuis les pages de diagnostic : la page NMEA2000 montre
-l'état de chaque PGN émis et les erreurs d'émission, la page B&G Network les trames émises et les collisions (trames
-non relues intactes).
+l'état de chaque PGN émis et les erreurs d'émission, la page B&G Network les trames émises et les erreurs d'émission
+(trames non relues intactes), signalées aussi par l'indicateur B&G du bandeau.
 
 ## Compilation
 
@@ -281,7 +308,8 @@ idf.py -p /dev/ttyACM0 flash monitor
     à partir du vent apparent et de la vitesse du bateau ; `n2k_extra.*`, `n2k_time.*` : état de la liaison,
     température de l'eau, horloge ; `n2k_stats.*`, `n2k_pgn_names.cpp`, `n2k_debug.*` : diagnostic NMEA2000 ;
     `bgnet*` : écoute du B&G Network, réglages de ligne, statistiques et émission du vent ; `bus_bridge.*` :
-    passerelle B&G Network ↔ NMEA2000 ;
+    passerelle B&G Network ↔ NMEA2000 ; `gnss.*` : récepteur LC76G sur le bus I2C (protocole I2C de Quectel,
+    décodage NMEA) ;
   - `nav/` : prédictions de marée (`tides*`), statistiques de sortie (`trip.*`), historique du vent pour les pages
     tendance et performance (`wind_history.*`), veille au mouillage (`anchor.*`) ;
   - `net/` : liaison WiFi, messages Pushover, sentinelle healthchecks.io et page web des réglages (`net_link.*`), page

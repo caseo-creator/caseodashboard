@@ -152,10 +152,15 @@ void anchorDrop(const Data &d) {
   g_track_due = 0;
   trackClear();
   save();
-  char msg[96], title[48];
-  snprintf(msg, sizeof(msg), "Surveillance de mouillage arm\xC3\xA9" "e, rayon %.0f m.", g_st.radius_m);
+  char msg[160], title[48], url[100];
+  const double alat = fabs(d.lat), alon = fabs(d.lon);
+  snprintf(msg, sizeof(msg),
+           "Surveillance de mouillage arm\xC3\xA9" "e, rayon %.0f m.\nAncre : %d\xC2\xB0%06.3f' %c  %d\xC2\xB0%06.3f' %c",
+           g_st.radius_m, (int)alat, (alat - (int)alat) * 60.0, d.lat < 0 ? 'S' : 'N', (int)alon,
+           (alon - (int)alon) * 60.0, d.lon < 0 ? 'W' : 'E');
   snprintf(title, sizeof(title), "%sCa\xC3\xA9o : mouillage", demoTag());
-  Net_Notify(title, msg);
+  snprintf(url, sizeof(url), "https://maps.google.com/?q=%.6f,%.6f", d.lat, d.lon);
+  Net_Notify(title, msg, url);
 }
 
 void anchorRaise() {

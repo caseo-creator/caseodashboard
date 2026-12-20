@@ -19,6 +19,7 @@
 #include "anchor.h"
 #include "net_link.h"
 #include "anchor_web.h"
+#include "gnss.h"
 
 extern "C" const lv_font_t ui_font_fr_16, ui_font_fr_22, ui_font_fr_26, ui_font_fr_36, ui_font_fr_48;  // ui_font_fr.c (tools/gen_fonts.py)
 
@@ -43,6 +44,7 @@ int g_palette = 0;
 
 Data g_data = {};
 bool g_demo = UI_DEMO_DEFAULT;
+PosSource g_pos_source = PosSource::kNone;
 Settings g_settings = {0, 0, 0, 0, 0, 50, 50, 255, 0};
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -67,6 +69,19 @@ void readN2k(Data &d) {
   d.sea_temp_ok = N2kExtra_SeaTemp(&d.sea_temp);
   d.lat_ok = N2K::hasFreshLatitude();  d.lat = N2K::latitude();
   d.lon_ok = N2K::hasFreshLongitude(); d.lon = N2K::longitude();
+  // Board GNSS receiver (LC76G, I2C): position, SOG and COG when the NMEA2000 bus gives none.
+  g_pos_source = d.lat_ok && d.lon_ok ? PosSource::kN2k : PosSource::kNone;
+  if (!(d.lat_ok && d.lon_ok) && Gnss_Position(&d.lat, &d.lon)) {
+    d.lat_ok = d.lon_ok = true;
+    g_pos_source = PosSource::kGnss;
+  }
+  if (!d.sog_ok || !d.cog_ok) {
+    float sog, cog;
+    if (Gnss_Motion(&sog, &cog)) {
+      if (!d.sog_ok) { d.sog = sog; d.sog_ok = true; }
+      if (!d.cog_ok && !isnan(cog)) { d.cog = cog; d.cog_ok = true; }
+    }
+  }
   d.btw = N2K::btwSmoothed();          d.btw_ok = N2K::hasFreshBTW() && isfinite(d.btw);
   d.dtw = N2K::dtwNmSmoothed();        d.dtw_ok = N2K::hasFreshDTW() && isfinite(d.dtw);
   d.xte = N2K::xtcNmSmoothed();        d.xte_ok = N2K::hasFreshXTC() && isfinite(d.xte);
@@ -785,6 +800,7 @@ void onTileChanged(lv_event_t *e) {
   if (g_page == kDebugPage) {
     if (g_debug_page == DebugPage::kN2k) n2kDebugShow();
     else if (g_debug_page == DebugPage::kBgNet) bgnetShow();
+    else if (g_debug_page == DebugPage::kGnss) gnssShow();
     else netShow();
   }
 }
@@ -846,6 +862,67 @@ void cpuLoadInit() {
   lv_timer_create(cpuLoadTimer, 1000, l);
 }
 #endif
+
+// Settings web page access asked from a phone or a computer: question over every page, until answered or given up.
+lv_obj_t *g_access_box = nullptr;
+lv_obj_t *g_access_text = nullptr;
+
+void onAccessAnswer(lv_event_t *e) {
+  beep();
+  Net_AccessAnswer(lv_event_get_user_data(e) != nullptr);
+  lv_obj_set_hidden(g_access_box, true);
+}
+
+void accessPromptUpdate() {
+  char ip[16];
+  bool local = false;
+  const bool ask = Net_AccessRequest(ip, sizeof(ip), &local);
+  if (!ask) {
+    if (g_access_box != nullptr) lv_obj_set_hidden(g_access_box, true);
+    return;
+  }
+  if (g_access_box == nullptr) {
+    g_access_box = lv_obj_create(lv_layer_top());  // full-screen shade: nothing underneath can be touched
+    lv_obj_remove_style_all(g_access_box);
+    lv_obj_set_size(g_access_box, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(g_access_box, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(g_access_box, LV_OPA_60, 0);
+    lv_obj_set_clickable(g_access_box, true);
+    lv_obj_t *card = lv_obj_create(g_access_box);
+    lv_obj_remove_style_all(card);
+    lv_obj_add_style(card, &st_card, 0);
+    lv_obj_set_size(card, 620, LV_SIZE_CONTENT);
+    lv_obj_center(card);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_all(card, 24, 0);
+    lv_obj_set_style_pad_row(card, 20, 0);
+    lv_obj_t *t = lv_label_create(card);
+    lv_obj_set_style_text_font(t, &ui_f26, 0);
+    lv_label_set_text(t, "Acc\xC3\xA8s aux r\xC3\xA9glages");
+    g_access_text = lv_label_create(card);
+    lv_obj_set_style_text_font(g_access_text, &ui_f22, 0);
+    lv_obj_set_width(g_access_text, LV_PCT(100));
+    lv_label_set_long_mode(g_access_text, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t *row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *no = makeButton(row, "Refuser", onAccessAnswer, nullptr);
+    lv_obj_set_size(no, 200, 64);
+    lv_obj_t *yes = makeButton(row, "Autoriser", onAccessAnswer, (void *)1);
+    lv_obj_set_size(yes, 200, 64);
+    lv_obj_add_style(yes, &st_btn_nav, 0);
+  }
+  if (lv_obj_is_hidden(g_access_box)) beep();
+  lv_label_set_text_fmt(g_access_text,
+                        "Quelqu'un demande \xC3\xA0 ouvrir la page des r\xC3\xA9glages (Pushover, healthchecks) "
+                        "depuis %s, adresse %s.\n\nAutoriser pendant 10 minutes ?",
+                        local ? "le r\xC3\xA9seau du bord" : "internet", ip);
+  lv_obj_set_hidden(g_access_box, false);
+  lv_obj_move_foreground(g_access_box);
+}
 
 // Top-bar arrows: slide to the previous / next page (no wrap-around).
 void onPageArrow(lv_event_t *e) {
@@ -1065,6 +1142,7 @@ void refreshClock() {
 void refreshLed() {
   int state[kBusCount] = {(int)N2kExtra_Link(), BgNet_Link()};  // 0 idle, 1 ok, 2 error
   if (g_demo) state[0] = state[1] = 1;  // demo: simulated buses both receiving
+  if (BgNet_TxError()) state[1] = 2;    // our wind frame not read back correctly (demo too, to try it)
   const bool blink_off = (millis() / 500) % 2;  // errors blink (needed in the all-red night palette)
   const Palette &p = palette();
   for (int i = 0; i < kBusCount; i++) {
@@ -1081,8 +1159,18 @@ void refreshLed() {
 }
 
 void refreshTimer(lv_timer_t *) {
-  if (g_demo) readDemo(g_data);
-  else readN2k(g_data);
+  if (g_demo) {
+    readDemo(g_data);
+    BgNetWind w;  // demo wind on the B&G Network too (sent only if the transmission is on, B&G page)
+    w.awa = g_data.awa > 180.0f ? g_data.awa - 360.0f : g_data.awa;
+    w.twa = g_data.twa > 180.0f ? g_data.twa - 360.0f : g_data.twa;
+    w.aws = g_data.aws;
+    w.tws = g_data.tws;
+    w.twd = fmodf(g_data.hdg + g_data.twa, 360.0f);
+    BgNet_SetDemoWind(w);
+  } else {
+    readN2k(g_data);
+  }
   switch (g_page) {  // only the visible page is refreshed
     case kWind: windRefresh(); break;
     case kTrend: trendRefresh(); break;
@@ -1094,6 +1182,7 @@ void refreshTimer(lv_timer_t *) {
     case kDebugPage:
       if (g_debug_page == DebugPage::kN2k) n2kDebugRefresh();
       else if (g_debug_page == DebugPage::kBgNet) bgnetRefresh();
+      else if (g_debug_page == DebugPage::kGnss) gnssRefresh();
       else netRefresh();
       break;
     default: break;
@@ -1118,6 +1207,7 @@ void refreshTimer(lv_timer_t *) {
     Net_SentinelSet(now != AnchorState::Off && g_page == kAnchor);
     publishAnchorWeb();
   }
+  accessPromptUpdate();
   refreshLed();
   refreshClock();
 }
@@ -1190,8 +1280,8 @@ void Ui_Init() {
   n2kDebugBuild(g_debug_view[(int)DebugPage::kN2k]);
   bgnetBuild(g_debug_view[(int)DebugPage::kBgNet]);
   netBuild(g_debug_view[(int)DebugPage::kNet]);
-  lv_obj_set_hidden(g_debug_view[(int)DebugPage::kBgNet], true);
-  lv_obj_set_hidden(g_debug_view[(int)DebugPage::kNet], true);
+  gnssBuild(g_debug_view[(int)DebugPage::kGnss]);
+  for (int i = 1; i < kDebugViewCount; i++) lv_obj_set_hidden(g_debug_view[i], true);
 
   lv_screen_load(scr);
   lv_obj_update_layout(scr);

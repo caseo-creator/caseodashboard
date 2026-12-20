@@ -35,9 +35,10 @@ bool SetBacklight(bool on);
 bool SetBacklightPwm(uint8_t pwm);
 uint8_t SliderValueToBacklightPwm(int16_t slider_value);
 
-// I2C bus (expander, touch), created by StartupPrepare(). I2cDevice() adds a 400 kHz device on first use (cached).
+// I2C bus (expander, touch, GNSS), created by StartupPrepare(). I2cDevice() adds a device on first use (cached;
+// 400 kHz unless given).
 i2c_master_bus_handle_t I2cBus();
-i2c_master_dev_handle_t I2cDevice(uint8_t address);
+i2c_master_dev_handle_t I2cDevice(uint8_t address, uint32_t scl_hz = 400000);
 static constexpr int kI2cTimeoutMs = 50;
 
 bool I2cLock(TickType_t timeout_ticks = pdMS_TO_TICKS(50));

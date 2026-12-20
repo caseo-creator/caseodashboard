@@ -43,6 +43,11 @@ int Net_ScanResults(char (*ssids)[33], int max);  // -1 while scanning; stronges
 
 void Net_AlarmRaise(const char *title, const char *message, const char *url);  // Pushover emergency (tag "anchor")
 void Net_AlarmCancel();                  // stops the repetitions on the phone
-void Net_Notify(const char *title, const char *message);  // Pushover, low priority
+void Net_Notify(const char *title, const char *message, const char *url = nullptr);  // Pushover, low priority
 void Net_Test();                         // test message (normal priority)
 void Net_SentinelSet(bool on);
+
+// Settings web page: open only to the client addresses approved on the screen, for 10 min after their last request
+// (the /mouillage tracking page stays open). A request waits up to a minute for the answer.
+bool Net_AccessRequest(char *ip, size_t cap, bool *local);  // true: a request waits; its address, private network?
+void Net_AccessAnswer(bool allow);

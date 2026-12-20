@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "sys_time.h"
 #include <NMEA2000.h>
 #include <N2kMessages.h>
@@ -18,8 +20,9 @@ constexpr uint32_t kResyncPeriodMs = 600000;    // re-set the clock every 10 min
 constexpr double kMaxDriftS = 2.0;              // ... or at once if it is more than 2 s off
 constexpr uint32_t kSourceTimeoutMs = 60000;    // a better source silent this long gives way to the next one
 
-// Sources, best first.
-constexpr uint32_t kPgns[] = {126992, 129029, 129033, 129793};
+// Sources, best first (kN2kTimeLocalGnss: the board receiver).
+constexpr uint32_t kPgns[] = {126992, 129029, 129033, kN2kTimeLocalGnss, 129793};
+constexpr int kRankLocalGnss = 3;
 constexpr int kSourceCount = sizeof(kPgns) / sizeof(kPgns[0]);
 
 volatile bool g_set = false;
@@ -35,7 +38,18 @@ bool betterSourceAlive(int rank, uint32_t now) {
   return false;
 }
 
+// Called from the bus task (NMEA2000) and the gnss task; created by N2kTime_Attach.
+SemaphoreHandle_t g_mutex = nullptr;
+
+void setUtcLocked(int rank, uint16_t days, double seconds);
+
 void setUtc(int rank, uint16_t days, double seconds) {
+  if (g_mutex != nullptr) xSemaphoreTake(g_mutex, portMAX_DELAY);
+  setUtcLocked(rank, days, seconds);
+  if (g_mutex != nullptr) xSemaphoreGive(g_mutex);
+}
+
+void setUtcLocked(int rank, uint16_t days, double seconds) {
   if (N2kIsNA(days) || N2kIsNA(seconds) || seconds < 0 || seconds >= 86400.0) return;
   const double utc = (double)days * 86400.0 + seconds;
   if (utc < (double)kMinValidUtc) return;
@@ -109,7 +123,7 @@ class TimeHandler : public tNMEA2000::tMsgHandler {
         break;
       }
       case 129793L:
-        if (parse129793(msg, days, seconds)) setUtc(3, days, seconds);
+        if (parse129793(msg, days, seconds)) setUtc(4, days, seconds);
         break;
       default:
         break;
@@ -122,12 +136,15 @@ TimeHandler g_handler;
 }  // namespace
 
 void N2kTime_Attach(tNMEA2000 &bus) {
+  if (g_mutex == nullptr) g_mutex = xSemaphoreCreateMutex();
   setenv("TZ", kTzFrance, 1);
   tzset();
   bus.AttachMsgHandler(&g_handler);
 }
 
 bool N2kTime_IsSet() { return g_set; }
+
+void N2kTime_SetFromGnss(uint16_t days, double seconds) { setUtc(kRankLocalGnss, days, seconds); }
 
 uint32_t N2kTime_SourcePgn() { return g_source_pgn; }
 

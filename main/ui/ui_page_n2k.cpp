@@ -125,6 +125,7 @@ void n2kDebugRefresh() {
   setText(s_errors, buf);
   const uint32_t clock_pgn = N2kTime_SourcePgn();
   if (clock_pgn == 0) snprintf(buf, sizeof(buf), "Aucune");
+  else if (clock_pgn == kN2kTimeLocalGnss) snprintf(buf, sizeof(buf), "GNSS interne");
   else snprintf(buf, sizeof(buf), "PGN %lu", (unsigned long)clock_pgn);
   setText(s_clock, buf);
 

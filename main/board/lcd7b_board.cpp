@@ -41,7 +41,7 @@ struct I2cDev {
   uint8_t address;
   i2c_master_dev_handle_t handle;
 };
-I2cDev g_i2c_devs[4] = {};
+I2cDev g_i2c_devs[8] = {};
 int g_i2c_dev_count = 0;
 SemaphoreHandle_t g_expander_mutex = nullptr;
 SemaphoreHandle_t g_i2c_mutex = nullptr;
@@ -200,7 +200,7 @@ void beeperTask(void *pvParameters) {
 
 i2c_master_bus_handle_t I2cBus() { return g_i2c_bus; }
 
-i2c_master_dev_handle_t I2cDevice(uint8_t address) {
+i2c_master_dev_handle_t I2cDevice(uint8_t address, uint32_t scl_hz) {
   for (int i = 0; i < g_i2c_dev_count; i++) {
     if (g_i2c_devs[i].address == address) return g_i2c_devs[i].handle;
   }
@@ -210,7 +210,7 @@ i2c_master_dev_handle_t I2cDevice(uint8_t address) {
   i2c_device_config_t c = {};
   c.dev_addr_length = I2C_ADDR_BIT_LEN_7;
   c.device_address = address;
-  c.scl_speed_hz = kI2cHz;
+  c.scl_speed_hz = scl_hz;
   i2c_master_dev_handle_t handle = nullptr;
   if (i2c_master_bus_add_device(g_i2c_bus, &c, &handle) != ESP_OK) return nullptr;
   g_i2c_devs[g_i2c_dev_count++] = {address, handle};
@@ -299,7 +299,7 @@ bool Begin() {
     g_expander_mutex = xSemaphoreCreateMutex();
   }
   if (g_i2c_mutex == nullptr) {
-    g_i2c_mutex = xSemaphoreCreateMutex();
+    g_i2c_mutex = xSemaphoreCreateRecursiveMutex();  // recursive: a driver can hold the bus across several transfers
   }
   return (g_expander_mutex != nullptr) && (g_i2c_mutex != nullptr);
 }
@@ -380,12 +380,12 @@ uint8_t SliderValueToBacklightPwm(int16_t slider_value) {
 
 bool I2cLock(TickType_t timeout_ticks) {
   if (g_i2c_mutex == nullptr) return true;
-  return xSemaphoreTake(g_i2c_mutex, timeout_ticks) == pdTRUE;
+  return xSemaphoreTakeRecursive(g_i2c_mutex, timeout_ticks) == pdTRUE;
 }
 
 void I2cUnlock() {
   if (g_i2c_mutex != nullptr) {
-    xSemaphoreGive(g_i2c_mutex);
+    xSemaphoreGiveRecursive(g_i2c_mutex);
   }
 }
 
