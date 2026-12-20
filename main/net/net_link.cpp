@@ -209,16 +209,15 @@ esp_err_t onHttpEvent(esp_http_client_event_t *e) {
 }
 
 // Returns the HTTP status, or -1 when the request could not be made (g_http_err says why).
-// timeout_ms: per network operation (connection, sending, each read). Short for the sentinel and the public address,
-// so that an alarm queued meanwhile does not wait long.
-int httpRequest(esp_http_client_method_t method, const char *url, const char *body, const char *api_key,
-                int timeout_ms = 10000) {
+// 15 s per network operation: the TLS handshake (software AES) can take several seconds (5 s was suspected of
+// failing the sentinel and the public address).
+int httpRequest(esp_http_client_method_t method, const char *url, const char *body, const char *api_key) {
   g_http_resp_len = 0;
   g_http_resp[0] = '\0';
   esp_http_client_config_t c = {};
   c.url = url;
   c.method = method;
-  c.timeout_ms = timeout_ms;
+  c.timeout_ms = 15000;
   c.crt_bundle_attach = esp_crt_bundle_attach;
   c.event_handler = onHttpEvent;
   c.max_authorization_retries = -1;  // a 401 is returned as such (otherwise the client fails with NOT_SUPPORTED)
@@ -281,7 +280,7 @@ bool publicIp(char *out, size_t cap) {
   // internet link. On a failure the last known address is kept.
   for (int attempt = 0; attempt < 2 && (!cached[0] || now - when > 600000); attempt++) {
     if (attempt > 0) vTaskDelay(pdMS_TO_TICKS(1000));
-    const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr, 5000);
+    const int status = httpRequest(HTTP_METHOD_GET, "https://api.ipify.org", nullptr, nullptr);
     char v[16] = "";
     int dots = 0;
     size_t n = 0;
@@ -425,7 +424,7 @@ void sentinelStep(uint32_t now) {
   if (want != (state == kHcResumed)) {  // healthchecks.io v3 API; a ping also resumes a paused check
     snprintf(url, sizeof(url), "https://healthchecks.io/api/v3/checks/%s/%s", cfg.hc_uuid, want ? "resume" : "pause");
     if ((int32_t)(now - g_hc_retry_ms) < 0) return;
-    const int status = httpRequest(HTTP_METHOD_POST, url, nullptr, cfg.hc_key, 5000);
+    const int status = httpRequest(HTTP_METHOD_POST, url, nullptr, cfg.hc_key);
     ESP_LOGI(kTag, "sentinel %s: %d %s", want ? "resume" : "pause", status, g_http_resp);
     if (status < 0) {  // no answer: retried in 30 s
       g_hc_retry_ms = now + 30000;
@@ -459,7 +458,7 @@ void sentinelStep(uint32_t now) {
   }
   g_ping_due_ms = now + kPingMs;
   snprintf(url, sizeof(url), "https://hc-ping.com/%s", cfg.hc_uuid);
-  const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr, 5000);
+  const int status = httpRequest(HTTP_METHOD_GET, url, nullptr, nullptr);
   ESP_LOGI(kTag, "sentinel ping: %d %s", status, g_http_resp);
   Lock l;
   g_status.sentinel_ok = status == 200;
