@@ -26,11 +26,17 @@ private:
   // Last report: returned again while the GT911 has no new one ready (it reports every ~10 ms, the touch is polled
   // more often). Reporting "no touch" in between made LVGL see press / release / press, i.e. double clicks.
   static constexpr uint8_t kMaxPoints = 5;
-  static constexpr uint32_t kHoldMs = 100;  // no new report for this long: the finger is considered lifted
+  // No new report for this long while polled: the finger is considered lifted (the GT911 normally says so itself).
+  // Only the time between two reads that found nothing new counts, at most kQuietStepMs each: a caller held up
+  // (the UI rendering a page at the start of a slide) or a bus busy with the GNSS receiver is not a silent panel;
+  // counting it lifted the finger in the middle of slow slides.
+  static constexpr uint32_t kHoldMs = 100;
+  static constexpr uint32_t kQuietStepMs = 20;
+  uint32_t m_quiet_ms = 0;     // polled time without a new report
+  uint32_t m_prev_read_ms = 0;
   uint8_t m_last_count = 0;
   int16_t m_last_x[kMaxPoints] = {};
   int16_t m_last_y[kMaxPoints] = {};
-  uint32_t m_last_ms = 0;
 
   uint8_t lastPoints(int16_t *x, int16_t *y, uint8_t max_points);
 };

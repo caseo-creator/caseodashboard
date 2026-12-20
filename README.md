@@ -35,7 +35,7 @@ sailing between the Cotentin and the Channel Islands. The interface is in French
   B&G Network (BG) link badges (green: receiving, grey: no traffic, blinking red: error), theme button.
 - **Themes**: dark, sun (light) and red night mode; backlight setting.
 - **Demo mode** (Settings, kept in flash): simulated data, to try the interface without a boat.
-- **Bus debug pages** (Settings → Diagnostic des bus):
+- **Bus debug pages** (Settings → Diagnostic des bus; back to the settings with the ◀ Réglages button or by sliding down):
   - **NMEA2000**: CAN controller state, this node's address, TEC / REC, frame, message, bus error and lost frame
     counters, the devices on the bus (address, model from the product information) and the PGNs received, with
     their counters; switch of the B&G Network → NMEA2000 transmission, with the state of each PGN sent;
@@ -296,7 +296,7 @@ idf.py -p /dev/ttyACM0 flash monitor
     tracking web page (`anchor_web.*`);
   - `sys/`: time base (`sys_time.*`) and NVS storage (`nvs_store.*`);
   - `ui/`: LVGL interface: `ui_core.cpp` (styles, themes, top bar, pages, demo data), `ui_page_*.cpp` (one file per
-    page), `ui_slide.cpp` (page slides), `ui_debug_widgets.cpp` (shared parts of the debug pages), fonts;
+    page), `ui_slide.cpp` (page slides, horizontal and to the debug pages: two frozen page images composed line by line by the display port as the panel is fed, at the panel frame rate), `ui_debug_widgets.cpp` (shared parts of the debug pages), fonts;
   - `lv_conf.h`: LVGL configuration.
 - `components/`: `nmea2000` (NMEA2000 library, git submodule) and `nmea2000_twai` (its ESP32 TWAI CAN driver).
 - `tools/`: font and tide data generators, PC preview; `docs/screenshots/`.

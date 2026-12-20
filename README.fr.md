@@ -39,7 +39,7 @@ GNSS) et au bus **B&G Network** (calculateur de pilote) par une petite carte d'i
   (vert : réception, gris : pas de trafic, rouge clignotant : erreur), bouton de thème.
 - **Thèmes** : sombre, soleil (clair) et nuit rouge ; réglage du rétroéclairage.
 - **Mode démo** (Réglages, gardé en mémoire flash) : données simulées, pour essayer l'interface sans bateau.
-- **Pages de diagnostic des bus** (Réglages → Diagnostic des bus) :
+- **Pages de diagnostic des bus** (Réglages → Diagnostic des bus ; retour aux réglages par le bouton ◀ Réglages ou en glissant vers le bas) :
   - **NMEA2000** : état du contrôleur CAN, adresse de ce nœud, TEC / REC, compteurs de trames, de messages,
     d'erreurs de bus et de trames perdues, les appareils du bus (adresse, modèle d'après les informations produit) et
     les PGN reçus avec leurs compteurs ; interrupteur de l'émission B&G Network → NMEA2000, avec l'état de chaque PGN
@@ -316,7 +316,7 @@ idf.py -p /dev/ttyACM0 flash monitor
     web de suivi du mouillage (`anchor_web.*`) ;
   - `sys/` : base de temps (`sys_time.*`) et stockage NVS (`nvs_store.*`) ;
   - `ui/` : interface LVGL : `ui_core.cpp` (styles, thèmes, barre du haut, pages, données de démo), `ui_page_*.cpp`
-    (un fichier par page), `ui_slide.cpp` (glissement entre pages), `ui_debug_widgets.cpp` (parties communes des
+    (un fichier par page), `ui_slide.cpp` (glissement entre pages, horizontal et vers les pages de diagnostic : deux images figées des pages, composées ligne par ligne par le portage de l'écran pendant l'envoi à la dalle, à sa cadence), `ui_debug_widgets.cpp` (parties communes des
     pages de diagnostic), polices ;
   - `lv_conf.h` : configuration LVGL.
 - `components/` : `nmea2000` (bibliothèque NMEA2000, sous-module git) et `nmea2000_twai` (son pilote CAN TWAI pour

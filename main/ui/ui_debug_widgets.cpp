@@ -168,6 +168,7 @@ DebugList debugList(lv_obj_t *right, const char *title, int cols, const char *co
   lv_obj_set_scroll_dir(L.box, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(L.box, LV_SCROLLBAR_MODE_AUTO);
   lv_obj_set_scroll_chain_hor(L.box, false);
+  lv_obj_set_scroll_chain_ver(L.box, false);  // a drag on the list scrolls it, never slides the page out
   return L;
 }
 

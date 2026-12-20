@@ -96,6 +96,88 @@ DirtyList g_dirty;       // drawn into the back buffer since the last swap
 DirtyList g_sync;        // drawn before the last swap, still missing from the current back buffer
 bool g_swap_pending = false;
 
+volatile uint8_t g_show_req = 0;  // frame buffer to show from the next frame on (written by the LVGL task)
+uint8_t g_show_fb = 0;             // frame buffer being sent to the panel (ISR)
+
+// Page slide compositor. While a slide runs, LVGL renders nothing: each line of the slide area is built here from
+// the two page images at the scroll position, as the panel is fed (no frame rendered or copied by the CPU).
+struct SlideState {
+  bool on;
+  const uint8_t *a, *b;  // page images (RGB565, `stride` bytes per row, slide area size)
+  uint32_t stride;
+  int32_t xa, ya, xb, yb;  // top-left corner of each image in the slide area; b drawn only if b_on
+  bool b_on;
+};
+portMUX_TYPE g_slide_mux = portMUX_INITIALIZER_UNLOCKED;
+SlideState g_slide_req = {};  // written by the LVGL task
+SlideState g_slide = {};      // latched by the ISR at the start of each frame (no tearing inside a frame)
+lv_area_t g_slide_area = {};  // panel coordinates
+uint16_t g_slide_bg = 0;
+
+// Row `r` of the slide area (w x h, local coordinates): from the images that cover it, background elsewhere
+// (elastic pull past the first or last page).
+IRAM_ATTR void slideLine(uint16_t *dst, int32_t r, int32_t w, int32_t h) {
+  const SlideState &st = g_slide;
+  const bool a_on = r >= st.ya && r < st.ya + h;
+  const bool b_on = st.b_on && r >= st.yb && r < st.yb + h;
+  int32_t x = 0;
+  while (x < w) {
+    const uint8_t *img = nullptr;
+    int32_t left = 0, row = 0, end = w, next = w;
+    if (a_on && x >= st.xa && x < st.xa + w) {
+      img = st.a;
+      left = st.xa;
+      row = r - st.ya;
+    } else if (b_on && x >= st.xb && x < st.xb + w) {
+      img = st.b;
+      left = st.xb;
+      row = r - st.yb;
+    } else {  // uncovered: background up to the next image
+      if (a_on && st.xa > x && st.xa < next) next = st.xa;
+      if (b_on && st.xb > x && st.xb < next) next = st.xb;
+      for (int32_t i = x; i < next; i++) dst[i] = g_slide_bg;
+      x = next;
+      continue;
+    }
+    end = left + w;
+    if (end > w) end = w;
+    memcpy(dst + x, img + static_cast<size_t>(row) * st.stride + static_cast<size_t>(x - left) * 2,
+           static_cast<size_t>(end - x) * 2);
+    x = end;
+  }
+}
+
+IRAM_ATTR bool onBounceEmpty(esp_lcd_panel_handle_t, void *bounce_buf, int pos_px, int len_bytes, void *) {
+  if (pos_px == 0) {  // a new frame starts
+    portENTER_CRITICAL_ISR(&g_slide_mux);
+    g_slide = g_slide_req;
+    g_show_fb = g_show_req;
+    portEXIT_CRITICAL_ISR(&g_slide_mux);
+  }
+  uint16_t *dst = static_cast<uint16_t *>(bounce_buf);
+  const uint16_t *fb = g_fb[g_show_fb];
+  if (!g_slide.on) {
+    memcpy(dst, fb + pos_px, len_bytes);
+    return false;
+  }
+  const int32_t lines = len_bytes / 2 / kPanelWidth;
+  const int32_t y0 = pos_px / kPanelWidth;
+  const lv_area_t &a = g_slide_area;
+  const int32_t w = a.x2 - a.x1 + 1, h = a.y2 - a.y1 + 1;
+  for (int32_t l = 0; l < lines; l++, dst += kPanelWidth) {
+    const int32_t y = y0 + l;
+    const uint16_t *src = fb + static_cast<size_t>(y) * kPanelWidth;
+    if (y < a.y1 || y > a.y2) {
+      memcpy(dst, src, kPanelWidth * 2);
+      continue;
+    }
+    if (a.x1 > 0) memcpy(dst, src, a.x1 * 2);
+    if (a.x2 < kPanelWidth - 1) memcpy(dst + a.x2 + 1, src + a.x2 + 1, (kPanelWidth - 1 - a.x2) * 2);
+    slideLine(dst + a.x1, y - a.y1, w, h);
+  }
+  return false;
+}
+
 bool IRAM_ATTR onVsync(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *edata, void *user_ctx) {
   (void)panel;
   (void)edata;
@@ -129,7 +211,7 @@ void copyArea(uint16_t *dst, const uint16_t *src, const lv_area_t &a) {
 // to the next flush (finishSwap), which is usually much later, so the LVGL task is rarely blocked.
 void requestSwap() {
   xSemaphoreTake(g_vsync_sem, 0);  // drop a stale VSYNC so finishSwap waits for the one after the switch
-  esp_lcd_panel_draw_bitmap(g_panel, 0, 0, kPanelWidth, kPanelHeight, g_fb[g_back_fb]);
+  g_show_req = g_back_fb;  // shown from the next frame on
   g_sync = g_dirty;
   g_dirty.count = 0;
   g_dirty.overflow = false;
@@ -156,6 +238,28 @@ void finishSwap() {
 }
 
 }  // namespace (temporarily closed for the C API below)
+
+extern "C" void lvgl_port_slide_start(const lv_area_t *area, uint16_t bg) {
+  portENTER_CRITICAL(&g_slide_mux);
+  g_slide_area = {area->x1 + g_ui_origin.x, area->y1 + g_ui_origin.y, area->x2 + g_ui_origin.x,
+                  area->y2 + g_ui_origin.y};
+  g_slide_bg = bg;
+  portEXIT_CRITICAL(&g_slide_mux);
+}
+
+extern "C" void lvgl_port_slide_set(const void *a, const void *b, uint32_t stride, int32_t xa, int32_t ya, int32_t xb,
+                                    int32_t yb) {
+  portENTER_CRITICAL(&g_slide_mux);
+  g_slide_req = {true,   static_cast<const uint8_t *>(a), static_cast<const uint8_t *>(b), stride, xa, ya, xb, yb,
+                 b != nullptr};
+  portEXIT_CRITICAL(&g_slide_mux);
+}
+
+extern "C" void lvgl_port_slide_stop(void) {
+  portENTER_CRITICAL(&g_slide_mux);
+  g_slide_req.on = false;
+  portEXIT_CRITICAL(&g_slide_mux);
+}
 
 extern "C" bool lvgl_port_copy_area(const lv_area_t *area, void *dst, uint32_t dst_stride) {
   const uint16_t *fb = g_fb[g_back_fb];  // LVGL always draws into the back buffer: it holds the latest frame
@@ -293,7 +397,7 @@ bool initTouchThenDisplay() {
   cfg.data_width = 16;
   cfg.in_color_format = LCD_COLOR_FMT_RGB565;
   cfg.out_color_format = LCD_COLOR_FMT_RGB565;
-  cfg.num_fbs = kAvoidTearing ? 2 : 1;
+  cfg.num_fbs = 0;  // frame buffers are ours: the bounce callback feeds the panel (and composes page slides)
   cfg.bounce_buffer_size_px = g_rgb_bounce_buffer_px;
   cfg.dma_burst_size = 64;  // shares its storage with the deprecated psram_trans_align in ESP-IDF 5.x
   cfg.hsync_gpio_num = GPIO_NUM_46;
@@ -306,7 +410,13 @@ bool initTouchThenDisplay() {
   for (int i = 0; i < 16; ++i) {
     cfg.data_gpio_nums[i] = static_cast<gpio_num_t>(data_pins[i]);
   }
-  cfg.flags.fb_in_psram = 1;
+  cfg.flags.no_fb = 1;
+
+  const size_t fb_bytes = static_cast<size_t>(kPanelWidth) * kPanelHeight * sizeof(uint16_t);
+  g_fb[0] = static_cast<uint16_t *>(heap_caps_aligned_calloc(64, 1, fb_bytes, MALLOC_CAP_SPIRAM));
+  g_fb[1] = kAvoidTearing ? static_cast<uint16_t *>(heap_caps_aligned_calloc(64, 1, fb_bytes, MALLOC_CAP_SPIRAM))
+                          : g_fb[0];
+  if (g_fb[0] == nullptr || g_fb[1] == nullptr) return false;
 
   if (esp_lcd_new_rgb_panel(&cfg, &g_panel) != ESP_OK) return false;
 
@@ -314,6 +424,7 @@ bool initTouchThenDisplay() {
   if (g_vsync_sem == nullptr) return false;
   esp_lcd_rgb_panel_event_callbacks_t cbs = {};
   cbs.on_vsync = onVsync;
+  cbs.on_bounce_empty = onBounceEmpty;
   if (esp_lcd_rgb_panel_register_event_callbacks(g_panel, &cbs, nullptr) != ESP_OK) return false;
 
   ESP_LOGI(kTag, "RGB pclk %lu Hz, hsync idle_low=%u fp=%u pw=%u bp=%u, vsync idle_low=%u fp=%u pw=%u bp=%u, "
@@ -347,19 +458,7 @@ bool initTouchThenDisplay() {
   if (esp_lcd_panel_reset(g_panel) != ESP_OK) return false;
   if (esp_lcd_panel_init(g_panel) != ESP_OK) return false;
 
-  void *fb0 = nullptr;
-  void *fb1 = nullptr;
-  if (kAvoidTearing) {
-    if (esp_lcd_rgb_panel_get_frame_buffer(g_panel, 2, &fb0, &fb1) != ESP_OK) return false;
-  } else {
-    if (esp_lcd_rgb_panel_get_frame_buffer(g_panel, 1, &fb0) != ESP_OK) return false;
-    fb1 = fb0;
-  }
-  g_fb[0] = static_cast<uint16_t *>(fb0);
-  g_fb[1] = static_cast<uint16_t *>(fb1);
-  const size_t fb_bytes = static_cast<size_t>(kPanelWidth) * kPanelHeight * sizeof(uint16_t);
-  memset(g_fb[0], 0, fb_bytes);
-  memset(g_fb[1], 0, fb_bytes);
+
   // fb0 is shown after init; LVGL starts drawing into the hidden one.
   g_back_fb = kAvoidTearing ? 1 : 0;
   return Lcd7bBoard::SetBacklight(true);

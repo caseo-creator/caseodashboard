@@ -37,7 +37,7 @@ bool GT911Touch::begin(uint8_t addr) {
 
 bool GT911Touch::readReg(uint16_t reg, uint8_t *buf, size_t len) {
   if (m_dev == nullptr) return false;
-  if (!Lcd7bBoard::I2cLock()) return false;
+  if (!Lcd7bBoard::I2cLock(0)) return false;  // bus busy (GNSS poll): no wait, the caller keeps the last state
   const uint8_t addr[2] = {static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg & 0xFF)};
   const bool ok = i2c_master_transmit_receive(m_dev, addr, sizeof(addr), buf, len, Lcd7bBoard::kI2cTimeoutMs) == ESP_OK;
   Lcd7bBoard::I2cUnlock();
@@ -46,7 +46,7 @@ bool GT911Touch::readReg(uint16_t reg, uint8_t *buf, size_t len) {
 
 bool GT911Touch::writeReg(uint16_t reg, const uint8_t *buf, size_t len) {
   if (m_dev == nullptr || len > 8) return false;
-  if (!Lcd7bBoard::I2cLock()) return false;
+  if (!Lcd7bBoard::I2cLock(0)) return false;  // bus busy (GNSS poll): no wait, the caller keeps the last state
   uint8_t out[2 + 8] = {static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg & 0xFF)};
   for (size_t i = 0; i < len; ++i) out[2 + i] = buf[i];
   const bool ok = i2c_master_transmit(m_dev, out, 2 + len, Lcd7bBoard::kI2cTimeoutMs) == ESP_OK;
@@ -76,7 +76,7 @@ bool GT911Touch::readStatus(uint8_t &status) {
 }
 
 uint8_t GT911Touch::lastPoints(int16_t *x, int16_t *y, uint8_t max_points) {
-  if (m_last_count == 0 || static_cast<uint32_t>(millis() - m_last_ms) > kHoldMs) {
+  if (m_last_count == 0 || m_quiet_ms > kHoldMs) {
     m_last_count = 0;
     return 0;
   }
@@ -89,6 +89,10 @@ uint8_t GT911Touch::lastPoints(int16_t *x, int16_t *y, uint8_t max_points) {
 }
 
 uint8_t GT911Touch::readPoints(int16_t *x, int16_t *y, uint8_t max_points) {
+  const uint32_t now = millis();
+  uint32_t step = now - m_prev_read_ms;
+  if (step > kQuietStepMs) step = kQuietStepMs;
+  m_prev_read_ms = now;
   uint8_t status = 0;
   if (!readReg(GT911_REG_STATUS, &status, 1)) {
     return lastPoints(x, y, max_points);  // I2C hiccup: keep the current state
@@ -96,6 +100,7 @@ uint8_t GT911Touch::readPoints(int16_t *x, int16_t *y, uint8_t max_points) {
 
   const bool ready = (status & 0x80) != 0;
   if (!ready) {
+    m_quiet_ms += step;
     return lastPoints(x, y, max_points);  // no new report yet: the finger has not moved or lifted
   }
   const uint8_t touched = static_cast<uint8_t>(status & 0x0F);
@@ -119,6 +124,6 @@ uint8_t GT911Touch::readPoints(int16_t *x, int16_t *y, uint8_t max_points) {
     m_last_y[i] = static_cast<int16_t>(p[2] | (p[3] << 8));
   }
   m_last_count = count;
-  m_last_ms = millis();
+  m_quiet_ms = 0;
   return lastPoints(x, y, max_points);
 }

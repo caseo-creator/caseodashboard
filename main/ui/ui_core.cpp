@@ -778,7 +778,13 @@ void applyPalette() {
   markersRecolor();
   g_bus_state[0] = g_bus_state[1] = -1;
   updateSourceLabel();
-  lv_obj_report_style_change(nullptr);
+  // Only colours changed: one pass from the screen, each widget notified once. lv_obj_report_style_change(nullptr)
+  // refreshes every widget with its whole subtree (labels re-measured thousands of times): 2-3 s.
+  lv_display_t *disp = lv_display_get_default();
+  lv_display_enable_invalidation(disp, false);  // the whole screen is invalidated below
+  lv_obj_refresh_style(lv_screen_active(), LV_PART_ANY, LV_STYLE_PROP_ANY);
+  lv_obj_refresh_style(lv_layer_top(), LV_PART_ANY, LV_STYLE_PROP_ANY);
+  lv_display_enable_invalidation(disp, true);
   lv_obj_invalidate(lv_screen_active());
   lv_refr_now(nullptr);
   lvgl_port_panel_restart();
@@ -786,6 +792,21 @@ void applyPalette() {
   if (g_backlight_timer == nullptr) g_backlight_timer = lv_timer_create(backlightOnTimer, 150, nullptr);
   else lv_timer_set_period(g_backlight_timer, 150);
   lv_timer_reset(g_backlight_timer);
+}
+
+// Shown debug page: prepared (Show), then filled at once (Refresh).
+void debugShow() {
+  if (g_debug_page == DebugPage::kN2k) n2kDebugShow();
+  else if (g_debug_page == DebugPage::kBgNet) bgnetShow();
+  else if (g_debug_page == DebugPage::kGnss) gnssShow();
+  else netShow();
+}
+
+void debugRefresh() {
+  if (g_debug_page == DebugPage::kN2k) n2kDebugRefresh();
+  else if (g_debug_page == DebugPage::kBgNet) bgnetRefresh();
+  else if (g_debug_page == DebugPage::kGnss) gnssRefresh();
+  else netRefresh();
 }
 
 void onTileChanged(lv_event_t *e) {
@@ -797,12 +818,7 @@ void onTileChanged(lv_event_t *e) {
   g_page = row == 1 ? kDebugPage : col;
   updateArrows();
   if (g_page == kSettings) settingsShow();
-  if (g_page == kDebugPage) {
-    if (g_debug_page == DebugPage::kN2k) n2kDebugShow();
-    else if (g_debug_page == DebugPage::kBgNet) bgnetShow();
-    else if (g_debug_page == DebugPage::kGnss) gnssShow();
-    else netShow();
-  }
+  if (g_page == kDebugPage) debugShow();
 }
 
 // End of a tile slide: resynchronise the panel in case the full-screen animation left the image shifted.
@@ -1179,12 +1195,7 @@ void refreshTimer(lv_timer_t *) {
     case kAnchor: anchorRefresh(); break;
     case kTrip: tripRefresh(); break;
     case kTides: tidesRefresh(); break;
-    case kDebugPage:
-      if (g_debug_page == DebugPage::kN2k) n2kDebugRefresh();
-      else if (g_debug_page == DebugPage::kBgNet) bgnetRefresh();
-      else if (g_debug_page == DebugPage::kGnss) gnssRefresh();
-      else netRefresh();
-      break;
+    case kDebugPage: debugRefresh(); break;
     default: break;
   }
   {
@@ -1217,6 +1228,9 @@ void refreshTimer(lv_timer_t *) {
 void showDebugPage(DebugPage page) {
   g_debug_page = page;
   for (int i = 0; i < kDebugViewCount; i++) lv_obj_set_hidden(g_debug_view[i], i != (int)page);
+  // Filled before the slide: its image shows the current values, not those of the last visit.
+  debugShow();
+  debugRefresh();
   lv_tileview_set_tile_by_index(g_tiles, kSettings, 1, LV_ANIM_ON);
 }
 void showSettingsPage() { lv_tileview_set_tile_by_index(g_tiles, kSettings, 0, LV_ANIM_ON); }
@@ -1269,7 +1283,9 @@ void Ui_Init() {
   tidesBuild(tiles[kTides]);
   tripBuild(tiles[kTrip]);
   settingsBuild(tiles[kSettings]);
-  lv_obj_t *debug_tile = lv_tileview_add_tile(g_tiles, kSettings, 1, LV_DIR_NONE);
+  // Debug pages: left by sliding down to the settings (or with their "Retour" button). Not reached by sliding up:
+  // the settings page picks which one is shown.
+  lv_obj_t *debug_tile = lv_tileview_add_tile(g_tiles, kSettings, 1, LV_DIR_TOP);
   lv_obj_set_scrollable(debug_tile, false);
   for (int i = 0; i < kDebugViewCount; i++) {
     g_debug_view[i] = lv_obj_create(debug_tile);

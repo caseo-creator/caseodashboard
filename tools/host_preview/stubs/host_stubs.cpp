@@ -67,6 +67,9 @@ uint32_t g_host_ms = 0;
 extern "C" uint32_t millis(void) { return g_host_ms; }
 extern "C" void lvgl_port_panel_restart(void) {}
 extern "C" bool lvgl_port_copy_area(const lv_area_t *, void *, uint32_t) { return false; }
+extern "C" void lvgl_port_slide_start(const lv_area_t *, uint16_t) {}
+extern "C" void lvgl_port_slide_set(const void *, const void *, uint32_t, int32_t, int32_t, int32_t, int32_t) {}
+extern "C" void lvgl_port_slide_stop(void) {}
 void N2kTime_Attach(tNMEA2000 &) {}
 bool N2kTime_IsSet() { return false; }
 uint32_t N2kTime_SourcePgn() { return 129033; }
