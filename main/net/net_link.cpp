@@ -237,8 +237,11 @@ int httpRequest(esp_http_client_method_t method, const char *url, const char *bo
     esp_http_client_set_header(h, "Content-Type", "application/x-www-form-urlencoded");
     esp_http_client_set_post_field(h, body, (int)strlen(body));
   }
+  const uint32_t t0 = millis();
   const esp_err_t err = esp_http_client_perform(h);
   g_http_err = err;
+  const uint32_t took = millis() - t0;
+  if (took > 8000) ESP_LOGW(kTag, "slow request: %lu ms (%s)", (unsigned long)took, esp_err_to_name(err));
   // The server's status is the answer, even when the client ends in an error after it (a 401 from its auth
   // handling, a connection closed while reading...): a request answered 200 was delivered and must not be sent
   // again (a Pushover message was repeated every 2 s that way).
@@ -935,6 +938,17 @@ void netTask(void *) {
       copyStr(g_status.ssid, sizeof(g_status.ssid), g_cfg.ssid);
       g_status.sentinel_on = g_hc_want;
       g_status.pending = pendingLocked();
+    }
+    // State once a minute while the radio is on: tells a stuck request, a lost WiFi link or a sentinel not wanted
+    // apart when the pings stop.
+    static uint32_t state_log_ms = 0;
+    if (g_started && now - state_log_ms > 60000) {
+      state_log_ms = now;
+      Lock l;
+      ESP_LOGI(kTag, "state: wifi %s, sentinel want %d state %d, queue %d, alive %ld ms ago, last ping %ld s ago",
+               g_connected ? "connected" : "down", (int)g_hc_want, (int)g_hc_state, g_queue_n,
+               g_alive_ms ? (long)(now - g_alive_ms) : -1L,
+               g_status.ping_ms ? (long)((now - g_status.ping_ms) / 1000) : -1L);
     }
     vTaskDelay(pdMS_TO_TICKS(100));
   }

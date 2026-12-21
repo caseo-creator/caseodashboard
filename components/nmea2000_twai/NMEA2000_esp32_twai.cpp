@@ -38,6 +38,7 @@ before including NMEA2000_CAN.h or NMEA2000_esp32_twai.h
  */
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include "NMEA2000_esp32_twai.h"
 
 static const char *TAG = "NMEA2000_esp32_twai";
@@ -125,7 +126,19 @@ bool NMEA2000_esp32_twai::CANSendFrame(unsigned long id, unsigned char len, cons
         ESP_LOGD(TAG,"Message queued for transmission\n");
         return true;
     } else {
-        ESP_LOGI(TAG,"Failed to queue message for transmission\n");
+        // Full TX queue: no other device acknowledges (bus alone or unpowered). This is retried on every bus loop
+        // pass: logged at most every 30 s with a count, as a line every few ms saturated the console and starved
+        // the other tasks (network requests failed).
+        static uint32_t dropped = 0;
+        static int64_t logged_us = 0;
+        dropped++;
+        const int64_t now_us = esp_timer_get_time();
+        if (logged_us == 0 || now_us - logged_us > 30000000) {
+            ESP_LOGW(TAG, "TX queue full (no acknowledgement on the bus?): %lu messages not queued",
+                     (unsigned long)dropped);
+            dropped = 0;
+            logged_us = now_us;
+        }
         return false;
     }
 
