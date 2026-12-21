@@ -26,7 +26,7 @@ struct NetStatus {
   int rssi;              // dBm, 0 if unknown
   bool pushover_cfg;     // user key and app token set
   bool sentinel_cfg;     // check UUID and API key set
-  bool sentinel_on;      // asked by the UI: watch armed and anchor page shown
+  bool sentinel_on;      // asked by the nav task: anchor watch armed
   bool sentinel_ok;      // last ping accepted
   uint32_t ping_ms;      // millis() of the last accepted ping, 0: never
   char last[128];        // last request result, for the status lines ("Pushover : envoyé", "Erreur HTTP 401"...)

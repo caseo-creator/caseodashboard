@@ -54,9 +54,9 @@ void navInit();
 // Starts the nav task (after the UI is built: it reads the settings). Host preview: an LVGL timer instead.
 void navStart();
 
-// What the UI wants from the network, set at each UI refresh: the radio (anchor or network page shown) and the
-// healthchecks.io sentinel (anchor page shown).
-void navSetUiWants(bool radio, bool anchor_page);
+// What the UI wants from the network, set at each UI refresh: the radio (anchor or network page shown). The anchor
+// watch itself keeps the radio and the healthchecks.io sentinel on while armed, whatever the page.
+void navSetUiWants(bool radio);
 
 // UI heartbeat: call at each UI refresh.
 void navUiAlive();

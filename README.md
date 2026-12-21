@@ -90,6 +90,8 @@ The screenshots are rendered on a PC by `tools/host_preview` (same LVGL code, de
   the phone alerts.
 - **Alarm**: the boat stays outside the circle for 10 s (single GPS jumps are ignored), or the position is lost for
   60 s. The anchor page comes up by itself.
+- While the watch is armed, an anchor badge shows in the top bar on every page: green, blinking red on alarm. A tap
+  opens the anchor page.
 - **Acquitter** stops the alarm; it comes back if the boat is still outside 10 minutes later, or leaves the circle
   again after coming back inside.
 - **Lever l'ancre** (two taps) disarms the watch.
@@ -160,9 +162,9 @@ Pushover integration...) when the pings stop (power lost, crash, no internet).
 2. Copy the **ping URL** (or the check UUID) and a **read-write API key** of the project (*Settings → API Access*,
    32 characters; not the ping key) into the settings web page. Wrong values are refused.
 
-The check is resumed and pinged only while the watch is armed **and** the anchor page is shown; it is paused when
-leaving the page or raising the anchor, so the board can be switched off without a false alert. Keep the anchor page
-on the screen at anchor during the night. The pings also stop when the anchor watch task or the display is stuck
+The check is resumed and pinged while the watch is armed, whatever the page shown; it is paused when the anchor is
+raised, so the board can then be switched off without a false alert (raise the anchor before switching it off). The
+pings also stop when the anchor watch task or the display is stuck
 (no progress for 10 s), so a frozen board is reported too.
 
 ### Demo mode

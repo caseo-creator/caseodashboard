@@ -44,6 +44,8 @@ lv_obj_t *g_title = nullptr;
 constexpr int kBusCount = 2;  // NMEA2000, B&G Network
 lv_obj_t *g_bus_led[kBusCount] = {};
 int g_bus_state[kBusCount] = {-1, -1};
+lv_obj_t *g_anchor_badge = nullptr;  // top bar: shown while the anchor watch is armed
+int g_anchor_badge_key = -1;         // last drawn state (-1: to redraw)
 lv_obj_t *g_source_label = nullptr;
 lv_obj_t *g_palette_btn = nullptr;
 lv_obj_t *g_tiles = nullptr;
@@ -91,6 +93,7 @@ void applyPalette() {
   windShowPalette();
   markersRecolor();
   g_bus_state[0] = g_bus_state[1] = -1;
+  g_anchor_badge_key = -1;
   updateSourceLabel();
   // Only colours changed: one pass from the screen, each widget notified once. lv_obj_report_style_change(nullptr)
   // refreshes every widget with its whole subtree (labels re-measured thousands of times): 2-3 s.
@@ -291,6 +294,54 @@ void fillCircle(lv_layer_t *layer, float x, float y, float r, uint32_t color) {
   lv_draw_arc(layer, &a);
 }
 
+// Anchor drawn in the top bar badge, in the label colour of the badge: ring, shank, stock, arms and flukes.
+void anchorIconDraw(lv_event_t *e) {
+  lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_current_target(e));
+  lv_layer_t *layer = lv_event_get_layer(e);
+  lv_area_t c;
+  lv_obj_get_coords(obj, &c);
+  const float cx = (c.x1 + c.x2) / 2.0f, cy = (c.y1 + c.y2) / 2.0f;
+  const lv_color_t color = lv_obj_get_style_text_color(obj, LV_PART_MAIN);
+  const float ax = kPixelAspectX;
+  lv_draw_arc_dsc_t a;
+  lv_draw_arc_dsc_init(&a);
+  a.color = color;
+  a.width = 2;
+  a.center.x = (int32_t)lroundf(cx);
+  a.center.y = (int32_t)lroundf(cy - 9.0f);
+  a.radius = 3;
+  a.start_angle = 0;
+  a.end_angle = 360;
+  lv_draw_arc(layer, &a);  // ring
+  a.width = 3;
+  a.center.y = (int32_t)lroundf(cy - 1.0f);
+  a.radius = 11;
+  a.start_angle = 20;  // LVGL angles: 0 = right, clockwise: the lower half
+  a.end_angle = 160;
+  a.rounded = 1;
+  lv_draw_arc(layer, &a);  // arms
+  lv_draw_line_dsc_t l;
+  lv_draw_line_dsc_init(&l);
+  l.color = color;
+  l.width = 3;
+  l.round_start = l.round_end = 1;
+  auto line = [&](float x1, float y1, float x2, float y2) {
+    l.p1.x = cx + x1 * ax;
+    l.p1.y = cy + y1;
+    l.p2.x = cx + x2 * ax;
+    l.p2.y = cy + y2;
+    lv_draw_line(layer, &l);
+  };
+  line(0, -6, 0, 10);       // shank
+  line(-6, -3, 6, -3);      // stock
+  line(10.3f, 2.8f, 12, -2);   // flukes, at the ends of the arms
+  line(10.3f, 2.8f, 6, 1.5f);
+  line(-10.3f, 2.8f, -12, -2);
+  line(-10.3f, 2.8f, -6, 1.5f);
+}
+
+void onAnchorBadge(lv_event_t *) { goToPage(kAnchor); }
+
 void paletteIconDraw(lv_event_t *e) {
   lv_obj_t *obj = static_cast<lv_obj_t *>(lv_event_get_current_target(e));
   lv_layer_t *layer = lv_event_get_layer(e);
@@ -400,6 +451,17 @@ void buildTopBar(lv_obj_t *scr) {
   lv_obj_set_flex_align(src, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(src, 8, 0);
   lv_obj_set_style_pad_hor(src, 6, 0);
+  // Anchor watch badge, before the bus badges: hidden when the anchor is raised; a tap opens the anchor page.
+  g_anchor_badge = lv_obj_create(src);
+  lv_obj_remove_style_all(g_anchor_badge);
+  lv_obj_set_size(g_anchor_badge, 52, 32);
+  lv_obj_set_style_radius(g_anchor_badge, 16, 0);
+  lv_obj_set_style_border_width(g_anchor_badge, 2, 0);
+  lv_obj_set_scrollable(g_anchor_badge, false);
+  lv_obj_set_ext_click_area(g_anchor_badge, 8);
+  lv_obj_add_flag(g_anchor_badge, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_event_cb(g_anchor_badge, anchorIconDraw, LV_EVENT_DRAW_MAIN_END, nullptr);
+  lv_obj_add_event_cb(g_anchor_badge, onAnchorBadge, LV_EVENT_CLICKED, nullptr);
   // One badge per bus, its name in the middle: filled green (receiving), blinking red (error), outlined grey (no traffic).
   static const char *const kBusNames[kBusCount] = {"N2", "BG"};
   for (int i = 0; i < kBusCount; i++) {
@@ -457,6 +519,28 @@ void refreshClock() {
   lv_label_set_text(g_zone, !ok ? "" : (t.tm_isdst > 0 ? "CEST" : "CET"));  // France: Central European (Summer) Time
 }
 
+// Anchor badge: filled green while the watch is armed, blinking red on alarm, hidden otherwise. Called under NavLock.
+void refreshAnchorBadge() {
+  const AnchorState st = anchorStatus().state;
+  const bool blink_off = (millis() / 500) % 2;
+  const int key = st == AnchorState::Off ? 0 : st == AnchorState::Armed ? 1 : blink_off ? 3 : 2;
+  if (key == g_anchor_badge_key) return;
+  g_anchor_badge_key = key;
+  if (key == 0) {
+    lv_obj_add_flag(g_anchor_badge, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  const Palette &p = palette();
+  const uint32_t c = key == 1 ? p.led : p.port;
+  const bool filled = key != 3;
+  lv_obj_set_style_bg_color(g_anchor_badge, lv_color_hex(c), 0);
+  lv_obj_set_style_bg_opa(g_anchor_badge, filled ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_color(g_anchor_badge, lv_color_hex(c), 0);
+  lv_obj_set_style_text_color(g_anchor_badge, lv_color_hex(filled ? p.bg : c), 0);  // icon colour
+  lv_obj_remove_flag(g_anchor_badge, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_invalidate(g_anchor_badge);
+}
+
 void refreshLed() {
   int state[kBusCount] = {(int)N2kExtra_Link(), BgNet_Link()};  // 0 idle, 1 ok, 2 error
   if (g_demo) state[0] = state[1] = 1;  // demo: simulated buses both receiving
@@ -496,8 +580,9 @@ void refreshTimer(lv_timer_t *) {
     static AnchorState s_last = AnchorState::Off;
     if (state == AnchorState::Alarm && s_last != AnchorState::Alarm) goToPage(kAnchor);
     s_last = state;
+    refreshAnchorBadge();
   }
-  navSetUiWants(g_page == kAnchor || (g_page == kDebugPage && g_debug_page == DebugPage::kNet), g_page == kAnchor);
+  navSetUiWants(g_page == kAnchor || (g_page == kDebugPage && g_debug_page == DebugPage::kNet));
   accessPromptUpdate();
   refreshLed();
   refreshClock();

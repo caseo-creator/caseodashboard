@@ -97,6 +97,8 @@ Les captures sont rendues sur PC par `tools/host_preview` (même code LVGL, mode
   des alertes téléphone.
 - **Alarme** : le bateau reste hors du cercle pendant 10 s (les sauts isolés du GPS sont ignorés), ou la position est
   perdue pendant 60 s. La page mouillage s'affiche d'elle-même.
+- Tant que la veille est armée, une icône d'ancre s'affiche dans le bandeau du haut sur toutes les pages : verte,
+  rouge clignotante en alarme. Un appui ouvre la page mouillage.
 - **Acquitter** arrête l'alarme ; elle revient si le bateau est toujours dehors 10 minutes plus tard, ou s'il ressort
   du cercle après y être revenu.
 - **Lever l'ancre** (deux appuis) désarme la veille.
@@ -175,9 +177,9 @@ s'arrêtent (coupure de courant, plantage, plus d'internet).
    (*Settings → API Access*, 32 caractères ; pas la « ping key ») dans la page web des réglages. Les valeurs erronées
    sont refusées.
 
-Le contrôle n'est réactivé et pingé que tant que la veille est armée **et** que la page mouillage est affichée ; il
-est mis en pause en quittant la page ou en levant l'ancre, pour pouvoir éteindre la carte sans fausse alerte. Au
-mouillage de nuit, laisser la page mouillage à l'écran. Les pings s'arrêtent aussi quand la tâche de veille ou
+Le contrôle est réactivé et pingé tant que la veille est armée, quelle que soit la page affichée ; il est mis en
+pause en levant l'ancre, pour pouvoir ensuite éteindre la carte sans fausse alerte (lever l'ancre avant d'éteindre).
+Les pings s'arrêtent aussi quand la tâche de veille ou
 l'affichage est bloqué (aucun progrès pendant 10 s) : une carte figée est donc signalée elle aussi.
 
 ### Mode démo

@@ -44,7 +44,7 @@ constexpr uint32_t kStepMs = 100;      // 10 Hz
 constexpr uint32_t kUiAliveMs = 10000;  // display considered stuck past this
 
 volatile uint32_t g_ui_alive_ms = 0;
-volatile bool g_ui_radio = false, g_ui_anchor_page = false;
+volatile bool g_ui_radio = false;
 
 #ifdef ESP_PLATFORM
 SemaphoreHandle_t g_lock = nullptr;
@@ -223,9 +223,9 @@ void navStep() {
   // The WiFi radio only runs for the anchor watch (armed, or its page shown) and the network settings view.
   const bool armed = anchorStatus().state != AnchorState::Off;
   Net_SetWanted(armed || g_ui_radio);
-  // healthchecks.io sentinel: only while the watch is armed AND its page is shown (paused on leaving the page, so
-  // the board can be switched off from another page without a "board down" alert). Demo included, to try it.
-  Net_SentinelSet(armed && g_ui_anchor_page);
+  // healthchecks.io sentinel: while the watch is armed, whatever the page (paused when the anchor is raised, so the
+  // board can then be switched off without a "board down" alert). Demo included, to try it.
+  Net_SentinelSet(armed);
   const uint32_t ui_ms = g_ui_alive_ms;
   if (ui_ms != 0 && now - ui_ms < kUiAliveMs) Net_SentinelAlive();  // pings stop if the display is stuck
   publishAnchorWeb();
@@ -286,10 +286,7 @@ void navUnlock() {}
 void navStart() { lv_timer_create(navTimer, kStepMs, nullptr); }
 #endif
 
-void navSetUiWants(bool radio, bool anchor_page) {
-  g_ui_radio = radio;
-  g_ui_anchor_page = anchor_page;
-}
+void navSetUiWants(bool radio) { g_ui_radio = radio; }
 
 void navUiAlive() { g_ui_alive_ms = millis(); }
 
